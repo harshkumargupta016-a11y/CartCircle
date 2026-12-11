@@ -1,0 +1,16 @@
+{
+  "name": "CartCircle — Hyperlocal Community Ordering",
+  "short_name": "CartCircle",
+  "description": "Pool small quick-commerce baskets with neighbours within 500 m, meet at a fair pickup point, and skip small-cart fees.",
+  "start_url": "/app",
+  "display": "standalone",
+  "background_color": "#FAF8F3",
+  "theme_color": "#0B3D2E",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

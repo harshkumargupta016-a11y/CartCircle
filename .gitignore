@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Next.js build output
+.next/
+out/
+build/
+
+# Environment & local databases
+.env
+.env*.local
+.cartcircle-local.db*
+.cartcircle-smoke.db*
+.cartcircle-e2e.db*
+
+# TypeScript generated files
+*.tsbuildinfo
+next-env.d.ts
+
+# Logs & OS files
+npm-debug.log*
+.DS_Store
+Thumbs.db
