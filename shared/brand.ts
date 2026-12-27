@@ -18,7 +18,7 @@ export const BRAND_CONFIG = {
   shortName: "CartCircle",
   tagline: "Pool small quick-commerce baskets with neighbours within 500 m.",
   city: "Indore",
-  supportEmail: "hello@cartcircle.in",
+  supportEmail: "harsh.kumargupta016@gmail.com",
   supportPhone: "+91 731 400 2890",
   legalEntity: "CartCircle Community Tech Pvt. Ltd. (Prototype)",
 
