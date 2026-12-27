@@ -46,10 +46,40 @@ export default function MemberDashboardPage() {
     if (!circle) return;
     setCheckingIn(true);
     try {
-      const payload =
-        method === "gps"
-          ? { method: "gps", lat: circle.pickupLocation.lat, lng: circle.pickupLocation.lng }
-          : { method: "manual" };
+      let payload: { method: "gps" | "manual"; lat?: number; lng?: number } = { method: "manual" };
+
+      if (method === "gps") {
+        if (!navigator.geolocation) {
+          notify(
+            "Location is not supported on this browser. Please use the \"I'm here\" fallback.",
+            "error"
+          );
+          return;
+        }
+        try {
+          const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              enableHighAccuracy: true,
+              timeout: 10_000,
+              maximumAge: 0,
+            });
+          });
+          payload = {
+            method: "gps",
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+          };
+        } catch (geoErr) {
+          const code = (geoErr as GeolocationPositionError)?.code;
+          notify(
+            code === 1
+              ? "Please enable location permission in your browser to check in via GPS (or tap \"I'm here\")."
+              : "Could not read your GPS location right now. Enable location services or tap \"I'm here\".",
+            "error"
+          );
+          return;
+        }
+      }
 
       const res = await fetch(`/api/circles/${id}/checkin`, {
         method: "POST",
@@ -63,7 +93,7 @@ export default function MemberDashboardPage() {
       }
       notify(
         method === "gps"
-          ? "Checked in within 80 m geofence!"
+          ? "Checked in with your live GPS location!"
           : "Manual 'I'm here' check-in recorded.",
         "success"
       );
@@ -221,8 +251,18 @@ export default function MemberDashboardPage() {
                               <p className="text-sm font-semibold text-[var(--cc-ink)]">
                                 {item.qty}x {item.name} ({item.packSize})
                               </p>
-                              <div className="flex items-center gap-2 mt-0.5 text-xs text-[var(--cc-ink-muted)]">
+                              <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-[var(--cc-ink-muted)]">
                                 <span className="tabular-nums">{formatRupees(item.totalPaise)}</span>
+                                {item.productUrl ? (
+                                  <a
+                                    href={item.productUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="underline text-[var(--cc-green)]"
+                                  >
+                                    Product link
+                                  </a>
+                                ) : null}
                                 <Badge tone={item.status === "active" ? "mint" : "neutral"}>
                                   {item.status.replaceAll("_", " ")}
                                 </Badge>

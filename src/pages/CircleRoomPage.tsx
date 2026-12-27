@@ -34,8 +34,53 @@ export default function CircleRoomPage() {
 
   const [search, setSearch] = useState("");
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
+  const [customName, setCustomName] = useState("");
+  const [customPackSize, setCustomPackSize] = useState("");
+  const [customQty, setCustomQty] = useState(1);
+  const [customPriceRupees, setCustomPriceRupees] = useState("");
+  const [customUrl, setCustomUrl] = useState("");
+  const [addingCustom, setAddingCustom] = useState(false);
   const [chatText, setChatText] = useState("");
   const [sendingChat, setSendingChat] = useState(false);
+
+  const handleAddCustomItem = async (e: FormEvent) => {
+    e.preventDefault();
+    const priceNum = Number(customPriceRupees);
+    if (!customName.trim() || !customPackSize.trim() || !Number.isFinite(priceNum) || priceNum < 1) {
+      notify("Enter item name, pack size, and a valid price in Rs.", "error");
+      return;
+    }
+    setAddingCustom(true);
+    try {
+      const key = typeof crypto !== "undefined" ? crypto.randomUUID() : `${Date.now()}`;
+      const res = await fetch(`/api/circles/${id}/items`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: customName.trim(),
+          packSize: customPackSize.trim(),
+          qty: customQty,
+          unitPricePaise: Math.round(priceNum * 100),
+          productUrl: customUrl.trim() || undefined,
+          idempotencyKey: `custom_${id}_${key}`,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error ?? "Could not add custom item", "error");
+        return;
+      }
+      notify("Aapka share lock ho gaya — custom item added!", "success");
+      setCustomName("");
+      setCustomPackSize("");
+      setCustomQty(1);
+      setCustomPriceRupees("");
+      setCustomUrl("");
+      await refresh();
+    } finally {
+      setAddingCustom(false);
+    }
+  };
 
   const handleAddItem = async (catalogItemId: string, qty = 1) => {
     setBusyItemId(catalogItemId);
@@ -239,6 +284,16 @@ export default function CircleRoomPage() {
                               <Icon icon={Lock} size={11} className="text-[var(--cc-green)]" />
                               {item.memberFirstName}
                             </span>
+                            {item.productUrl ? (
+                              <a
+                                href={item.productUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline text-[var(--cc-green)] hover:text-[var(--cc-green-hover)]"
+                              >
+                                Product link
+                              </a>
+                            ) : null}
                             {item.status !== "active" ? (
                               <Badge
                                 tone={
@@ -264,16 +319,86 @@ export default function CircleRoomPage() {
               </Card>
 
               {circle.status === "OPEN" || circle.status === "READY_CHECK" ? (
-                <Card className="p-5 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+                <Card className="p-5 space-y-5">
+                  <form onSubmit={handleAddCustomItem} className="space-y-3 pb-4 border-b border-[var(--cc-border)]">
                     <div>
                       <h2 className="text-xl font-semibold text-[var(--cc-ink)]">
-                        Add items from {circle.platformLabel} catalog
+                        Add any item
                       </h2>
                       <p className="text-xs text-[var(--cc-ink-muted)]">
-                        Wallet balance locks immediately when you add. Need funds?{" "}
+                        Name, pack size, quantity, price, and optional product link. Wallet locks immediately.
+                      </p>
+                    </div>
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        maxLength={80}
+                        placeholder="Item name (e.g. Amul Gold Milk)"
+                        aria-label="Item name"
+                        value={customName}
+                        onChange={(e) => setCustomName(e.target.value)}
+                        className="w-full min-h-11 rounded-[var(--cc-radius-md)] border border-[var(--cc-border-strong)] bg-[var(--cc-bg)] px-3 text-sm"
+                      />
+                      <input
+                        type="text"
+                        required
+                        maxLength={40}
+                        placeholder="Pack size (e.g. 500 ml)"
+                        aria-label="Pack size"
+                        value={customPackSize}
+                        onChange={(e) => setCustomPackSize(e.target.value)}
+                        className="w-full min-h-11 rounded-[var(--cc-radius-md)] border border-[var(--cc-border-strong)] bg-[var(--cc-bg)] px-3 text-sm"
+                      />
+                    </div>
+                    <div className="grid gap-2.5 sm:grid-cols-12">
+                      <input
+                        type="number"
+                        min={1}
+                        max={10}
+                        required
+                        aria-label="Quantity"
+                        value={customQty}
+                        onChange={(e) => setCustomQty(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+                        className="sm:col-span-3 w-full min-h-11 rounded-[var(--cc-radius-md)] border border-[var(--cc-border-strong)] bg-[var(--cc-bg)] px-3 text-sm tabular-nums"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        max={5000}
+                        step="0.5"
+                        required
+                        placeholder="Price (Rs)"
+                        aria-label="Unit price in rupees"
+                        value={customPriceRupees}
+                        onChange={(e) => setCustomPriceRupees(e.target.value)}
+                        className="sm:col-span-4 w-full min-h-11 rounded-[var(--cc-radius-md)] border border-[var(--cc-border-strong)] bg-[var(--cc-bg)] px-3 text-sm tabular-nums"
+                      />
+                      <input
+                        type="url"
+                        placeholder="Product link (optional)"
+                        aria-label="Optional product link"
+                        value={customUrl}
+                        onChange={(e) => setCustomUrl(e.target.value)}
+                        className="sm:col-span-5 w-full min-h-11 rounded-[var(--cc-radius-md)] border border-[var(--cc-border-strong)] bg-[var(--cc-bg)] px-3 text-sm"
+                      />
+                    </div>
+                    <Button type="submit" variant="primary" size="sm" disabled={addingCustom}>
+                      <Icon icon={Plus} size={15} />
+                      <span>{addingCustom ? "Adding..." : "Add custom item"}</span>
+                    </Button>
+                  </form>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-semibold text-[var(--cc-ink)]">
+                        Or quick-pick from {circle.platformLabel} catalog
+                      </h3>
+                      <p className="text-xs text-[var(--cc-ink-muted)]">
+                        Need funds?{" "}
                         <Link to="/app/wallet" className="underline font-medium text-[var(--cc-green)]">
-                          Top up via Sandbox UPI
+                          Top up wallet
                         </Link>
                       </p>
                     </div>

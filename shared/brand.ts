@@ -3,6 +3,7 @@ export type QuickCommercePlatform = "zepto" | "blinkit" | "instamart";
 export interface PlatformRule {
   id: QuickCommercePlatform;
   label: string;
+  websiteUrl: string;
   freeDeliveryThresholdPaise: number;
   typicalDeliveryFeePaise: number;
   smallCartFeePaise: number;
@@ -38,7 +39,7 @@ export const BRAND_CONFIG = {
   takeoverWindowMinutes: 5,
   chatRateLimitWindowMs: 10_000,
   chatRateLimitMaxMessages: 5,
-  pollIntervalMs: 2500,
+  pollIntervalMs: 3000,
 
   /** Feature-flagged host reward logic (Rule 14) */
   featureFlags: {
@@ -53,6 +54,7 @@ export const BRAND_CONFIG = {
     zepto: {
       id: "zepto",
       label: "Zepto",
+      websiteUrl: "https://www.zeptonow.com",
       freeDeliveryThresholdPaise: 14900,
       typicalDeliveryFeePaise: 3000,
       smallCartFeePaise: 2000,
@@ -61,6 +63,7 @@ export const BRAND_CONFIG = {
     blinkit: {
       id: "blinkit",
       label: "Blinkit",
+      websiteUrl: "https://blinkit.com",
       freeDeliveryThresholdPaise: 19900,
       typicalDeliveryFeePaise: 3000,
       smallCartFeePaise: 2000,
@@ -69,6 +72,7 @@ export const BRAND_CONFIG = {
     instamart: {
       id: "instamart",
       label: "Swiggy Instamart",
+      websiteUrl: "https://www.swiggy.com/instamart",
       freeDeliveryThresholdPaise: 14900,
       typicalDeliveryFeePaise: 3500,
       smallCartFeePaise: 1500,

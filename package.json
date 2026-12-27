@@ -17,6 +17,8 @@
   },
   "dependencies": {
     "@google/genai": "^3.12.0",
+    "@stripe/react-stripe-js": "^8.0.1",
+    "@stripe/stripe-js": "^10.5.1",
     "cookie-parser": "^1.4.7",
     "drizzle-orm": "^0.45.4",
     "express": "^4.21.2",
@@ -24,11 +26,13 @@
     "jsonwebtoken": "^9.0.3",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.475.0",
+    "nodemailer": "^11.4.1",
     "pg": "^8.14.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.30.0",
     "resend": "^6.51.2",
+    "stripe": "^23.4.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
@@ -39,6 +43,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/leaflet": "^1.9.16",
     "@types/node": "^22.13.10",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.11.11",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",

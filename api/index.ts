@@ -10,11 +10,13 @@ if (typeof net.setDefaultAutoSelectFamily === "function") {
 import { z, ZodError } from "zod";
 import { InvalidStateTransitionError } from "../shared/state-machine";
 import { authRouter } from "./routes/auth";
+import { paymentsRouter, stripeWebhookHandler, walletRouter } from "./routes/payments";
 import { getActiveUser, getSeededDb } from "./session";
 import { askCartCircleAssistant } from "./services/chatbot-service";
 import {
   addItemToCircle,
   cancelBasketItem,
+  cancelCircleHost,
   checkInReady,
   claimTakeoverOffer,
   confirmHandoverMember,
@@ -22,19 +24,21 @@ import {
   DomainRuleError,
   getCircleDetail,
   listNearbyCircles,
+  lockCartHost,
   placeOrderHost,
   postCircleMessage,
   raiseDispute,
   resolveDispute,
+  retryFailedOrderEmails,
+  unlockCartHost,
+  updatePickupLandmark,
   uploadBillAndMarkReceived,
 } from "./services/circle-service";
-import {
-  getUserWalletSummary,
-  InsufficientBalanceError,
-  topupWalletSandbox,
-} from "./services/wallet-service";
+import { InsufficientBalanceError } from "./services/wallet-service";
 
 const app = express();
+// Raw body parser MUST precede express.json() for Stripe webhook signature verification
+app.post("/api/payments/webhook", express.raw({ type: "application/json" }), stripeWebhookHandler);
 app.use(express.json({ limit: "6mb" }));
 app.use(cookieParser());
 
@@ -88,6 +92,7 @@ const CreateCircleSchema = z.object({
   platform: z.enum(["zepto", "blinkit", "instamart"]),
   thresholdPaise: z.number().int().min(4900).max(100000).optional(),
   windowMinutes: z.number().int().min(5).max(60).optional(),
+  closesAt: z.string().datetime().optional(),
   radiusMeters: z.number().int().min(100).max(500).optional(),
   womenSafetyOnly: z.boolean().optional(),
 });
@@ -141,11 +146,22 @@ app.get(
   })
 );
 
-const AddItemSchema = z.object({
-  catalogItemId: z.string().min(2),
-  qty: z.number().int().min(1).max(10).default(1),
-  idempotencyKey: z.string().min(4),
-});
+const AddItemSchema = z
+  .object({
+    catalogItemId: z.string().min(2).optional(),
+    name: z.string().trim().min(2).max(80).optional(),
+    packSize: z.string().trim().min(1).max(40).optional(),
+    unitPricePaise: z.number().int().min(100).max(500000).optional(),
+    productUrl: z.string().trim().max(500).optional().nullable(),
+    qty: z.number().int().min(1).max(10).default(1),
+    idempotencyKey: z.string().min(4),
+  })
+  .refine(
+    (d) =>
+      Boolean(d.catalogItemId) ||
+      (Boolean(d.name) && Boolean(d.packSize) && typeof d.unitPricePaise === "number"),
+    { message: "Provide either a catalog item or custom item name, pack size, and price." }
+  );
 
 app.post(
   "/api/circles/:id/items",
@@ -161,6 +177,10 @@ app.post(
       circleId: String(req.params.id),
       userId: user.id,
       catalogItemId: body.catalogItemId,
+      name: body.name,
+      packSize: body.packSize,
+      unitPricePaise: body.unitPricePaise,
+      productUrl: body.productUrl,
       qty: body.qty,
       idempotencyKey: body.idempotencyKey,
     });
@@ -244,6 +264,78 @@ app.post(
   })
 );
 
+const OrderSchema = z.object({
+  deliveryLocation: z.string().trim().min(2).max(200).optional(),
+});
+
+app.post(
+  "/api/circles/:id/lock",
+  asyncRoute(async (req, res) => {
+    const db = await getSeededDb();
+    const user = await getActiveUser(db, req);
+    if (!user) {
+      res.status(401).json({ error: "Sign in required." });
+      return;
+    }
+    const circle = await lockCartHost(db, {
+      circleId: String(req.params.id),
+      hostUserId: user.id,
+    });
+    res.json({ circle });
+  })
+);
+
+app.post(
+  "/api/circles/:id/unlock",
+  asyncRoute(async (req, res) => {
+    const db = await getSeededDb();
+    const user = await getActiveUser(db, req);
+    if (!user) {
+      res.status(401).json({ error: "Sign in required." });
+      return;
+    }
+    const circle = await unlockCartHost(db, {
+      circleId: String(req.params.id),
+      hostUserId: user.id,
+    });
+    res.json({ circle });
+  })
+);
+
+app.post(
+  "/api/circles/:id/cancel-circle",
+  asyncRoute(async (req, res) => {
+    const db = await getSeededDb();
+    const user = await getActiveUser(db, req);
+    if (!user) {
+      res.status(401).json({ error: "Sign in required." });
+      return;
+    }
+    const circle = await cancelCircleHost(db, {
+      circleId: String(req.params.id),
+      hostUserId: user.id,
+    });
+    res.json({ circle });
+  })
+);
+
+app.post(
+  "/api/circles/:id/retry-emails",
+  asyncRoute(async (req, res) => {
+    const db = await getSeededDb();
+    const user = await getActiveUser(db, req);
+    if (!user) {
+      res.status(401).json({ error: "Sign in required." });
+      return;
+    }
+    const circle = await retryFailedOrderEmails(db, {
+      circleId: String(req.params.id),
+      hostUserId: user.id,
+    });
+    res.json({ circle });
+  })
+);
+
 app.post(
   "/api/circles/:id/order",
   asyncRoute(async (req, res) => {
@@ -253,9 +345,11 @@ app.post(
       res.status(401).json({ error: "Sign in required." });
       return;
     }
+    const body = OrderSchema.parse(req.body ?? {});
     const circle = await placeOrderHost(db, {
       circleId: String(req.params.id),
       hostUserId: user.id,
+      deliveryLocation: body.deliveryLocation,
     });
     res.json({ circle });
   })
@@ -301,6 +395,29 @@ app.post(
   })
 );
 
+const UpdatePickupSchema = z.object({
+  landmarkId: z.string().min(2),
+});
+
+app.patch(
+  "/api/circles/:id/pickup",
+  asyncRoute(async (req, res) => {
+    const db = await getSeededDb();
+    const user = await getActiveUser(db, req);
+    if (!user) {
+      res.status(401).json({ error: "Sign in required." });
+      return;
+    }
+    const body = UpdatePickupSchema.parse(req.body);
+    const circle = await updatePickupLandmark(db, {
+      circleId: String(req.params.id),
+      hostUserId: user.id,
+      landmarkId: body.landmarkId,
+    });
+    res.json({ circle });
+  })
+);
+
 const MessageSchema = z.object({
   body: z.string().min(1).max(280),
 });
@@ -324,46 +441,9 @@ app.post(
   })
 );
 
-// --- WALLET ---
-const TopupSchema = z.object({
-  amountPaise: z.number().int().min(1000).max(500000),
-  upiHandle: z.string().min(4).max(60),
-  idempotencyKey: z.string().min(4),
-});
-
-app.get(
-  "/api/wallet",
-  asyncRoute(async (req, res) => {
-    const db = await getSeededDb();
-    const user = await getActiveUser(db, req);
-    if (!user) {
-      res.status(401).json({ error: "Sign in required." });
-      return;
-    }
-    const wallet = await getUserWalletSummary(db, user.id);
-    res.json({ wallet });
-  })
-);
-
-app.post(
-  "/api/wallet",
-  asyncRoute(async (req, res) => {
-    const db = await getSeededDb();
-    const user = await getActiveUser(db, req);
-    if (!user) {
-      res.status(401).json({ error: "Sign in required." });
-      return;
-    }
-    const body = TopupSchema.parse(req.body);
-    const result = await topupWalletSandbox(db, {
-      userId: user.id,
-      amountPaise: body.amountPaise,
-      upiHandle: body.upiHandle,
-      idempotencyKey: body.idempotencyKey,
-    });
-    res.json(result);
-  })
-);
+// --- PAYMENTS & WALLET ---
+app.use("/api/payments", paymentsRouter);
+app.use("/api/wallet", walletRouter);
 
 // --- DISPUTES ---
 const RaiseSchema = z.object({

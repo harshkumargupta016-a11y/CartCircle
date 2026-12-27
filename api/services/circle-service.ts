@@ -1,4 +1,5 @@
-import { BRAND_CONFIG, type QuickCommercePlatform } from "../../shared/brand";
+import { Resend } from "resend";
+import { BRAND_CONFIG, formatRupees, type QuickCommercePlatform } from "../../shared/brand";
 import { CATALOG_ITEMS, isItemRestricted } from "../../shared/catalog";
 import {
   buildHostRewardPostings,
@@ -10,7 +11,12 @@ import {
   buildUnlockPostings,
   userLockedAccount,
 } from "../../shared/ledger";
-import { computeFairPickupPoint, haversineMeters, type GeoPoint } from "../../shared/pickup-point";
+import {
+  computeFairPickupPoint,
+  haversineMeters,
+  INDORE_PUBLIC_LANDMARKS,
+  type GeoPoint,
+} from "../../shared/pickup-point";
 import { computeProportionalFeeSplit } from "../../shared/fee-split";
 import { suggestGapFiller } from "../../shared/knapsack";
 import {
@@ -51,6 +57,7 @@ interface CircleRow {
   women_safety_only: number;
   closes_at: string;
   ordered_at: string | null;
+  delivery_location?: string | null;
   delivered_at: string | null;
   auto_confirm_at: string | null;
   bill_image_url: string | null;
@@ -85,6 +92,7 @@ interface BasketItemRow {
   pack_size: string;
   qty: number;
   unit_price_paise: number;
+  product_url?: string | null;
   status: "active" | "cancelled_pre" | "up_for_grabs" | "claimed" | "unclaimed_host";
   updated_at: string;
 }
@@ -158,6 +166,7 @@ export async function createCircle(
     platform: QuickCommercePlatform;
     thresholdPaise?: number;
     windowMinutes?: number;
+    closesAt?: string;
     radiusMeters?: number;
     womenSafetyOnly?: boolean;
   }
@@ -196,7 +205,22 @@ export async function createCircle(
     );
 
     const now = new Date();
-    const closesAt = new Date(now.getTime() + windowMin * 60_000).toISOString();
+    let closesAtDate = new Date(now.getTime() + windowMin * 60_000);
+    if (input.closesAt) {
+      const parsed = new Date(input.closesAt);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new DomainRuleError("Closing time is invalid.");
+      }
+      const deltaMs = parsed.getTime() - now.getTime();
+      if (deltaMs < 2 * 60_000) {
+        throw new DomainRuleError("Closing time must be at least 2 minutes from now.");
+      }
+      if (deltaMs > 24 * 60 * 60_000) {
+        throw new DomainRuleError("Closing time must be within the next 24 hours.");
+      }
+      closesAtDate = parsed;
+    }
+    const closesAt = closesAtDate.toISOString();
     const id = `cir_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     await tx.execute(
@@ -306,6 +330,7 @@ export async function listNearbyCircles(
     });
   }
 
+  out.sort((a, b) => a.distanceMeters - b.distanceMeters);
   return out;
 }
 
@@ -431,6 +456,7 @@ export async function getCircleDetail(
       packSize: string;
       totalQty: number;
       totalPaise: number;
+      productUrl?: string | null;
       forMembers: Array<{ firstName: string; qty: number }>;
     }
   >();
@@ -442,6 +468,9 @@ export async function getCircleDetail(
     if (existing) {
       existing.totalQty += qty;
       existing.totalPaise += linePaise;
+      if (!existing.productUrl && item.product_url) {
+        existing.productUrl = item.product_url;
+      }
       const fm = existing.forMembers.find((f) => f.firstName === item.member_first_name);
       if (fm) fm.qty += qty;
       else existing.forMembers.push({ firstName: item.member_first_name, qty });
@@ -452,6 +481,7 @@ export async function getCircleDetail(
         packSize: item.pack_size,
         totalQty: qty,
         totalPaise: linePaise,
+        productUrl: item.product_url ?? null,
         forMembers: [{ firstName: item.member_first_name, qty }],
       });
     }
@@ -488,6 +518,28 @@ export async function getCircleDetail(
     })
   );
 
+  const viewerIsHost = Boolean(viewerUserId && viewerUserId === circle.host_id);
+  const emailLogs = viewerIsHost
+    ? await db.query<{
+        id: string;
+        user_id: string;
+        first_name: string;
+        email: string;
+        status: "sent" | "failed";
+        error_message: string | null;
+        attempts: number;
+        last_attempt_at: string;
+        sent_at: string | null;
+      }>(
+        `SELECT l.*, u.first_name
+         FROM order_email_logs l
+         JOIN users u ON u.id = l.user_id
+         WHERE l.circle_id = $1
+         ORDER BY l.last_attempt_at DESC`,
+        [circleId]
+      )
+    : [];
+
   return {
     id: circle.id,
     hostId: circle.host_id,
@@ -505,6 +557,7 @@ export async function getCircleDetail(
     womenSafetyOnly: Boolean(circle.women_safety_only),
     closesAt: circle.closes_at,
     orderedAt: circle.ordered_at,
+    deliveryLocation: circle.delivery_location ?? null,
     deliveredAt: circle.delivered_at,
     autoConfirmAt: circle.auto_confirm_at,
     billImageUrl: circle.bill_image_url,
@@ -548,6 +601,7 @@ export async function getCircleDetail(
       qty: Number(i.qty),
       unitPricePaise: Number(i.unit_price_paise),
       totalPaise: Number(i.qty) * Number(i.unit_price_paise),
+      productUrl: i.product_url ?? null,
       status: i.status,
     })),
     consolidatedChecklist: Array.from(consolidatedMap.values()),
@@ -587,7 +641,32 @@ export async function getCircleDetail(
       enabled: BRAND_CONFIG.featureFlags.hostRewardsEnabled,
       rewardPaise: BRAND_CONFIG.featureFlags.hostRewardCreditsPaise,
     },
+    orderEmailLogs: viewerIsHost
+      ? emailLogs.map((l) => ({
+          id: l.id,
+          userId: l.user_id,
+          firstName: l.first_name,
+          email: l.email,
+          status: l.status,
+          errorMessage: l.error_message,
+          attempts: Number(l.attempts),
+          lastAttemptAt: l.last_attempt_at,
+          sentAt: l.sent_at,
+        }))
+      : [],
   };
+}
+
+const RESTRICTED_CUSTOM_ITEM_RE =
+  /\b(alcohol|beer|wine|whisky|whiskey|vodka|rum|gin|tequila|brandy|liquor|cigarette|cigarettes|cigar|tobacco|vape|e-cig|nicotine|gutka|pan\s*masala|rolling\s*paper|bong|hookah)\b/i;
+
+function normalizeCustomItemKey(name: string, packSize: string): string {
+  const slug = `${name}_${packSize}`
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return `custom_${slug || "item"}`;
 }
 
 export async function addItemToCircle(
@@ -595,7 +674,11 @@ export async function addItemToCircle(
   input: {
     circleId: string;
     userId: string;
-    catalogItemId: string;
+    catalogItemId?: string;
+    name?: string;
+    packSize?: string;
+    unitPricePaise?: number;
+    productUrl?: string | null;
     qty: number;
     idempotencyKey: string;
   }
@@ -604,13 +687,68 @@ export async function addItemToCircle(
     throw new DomainRuleError("Quantity must be between 1 and 10.");
   }
 
-  const restrictedCheck = isItemRestricted(input.catalogItemId);
-  if (restrictedCheck.restricted) {
-    throw new DomainRuleError(restrictedCheck.reason ?? "Restricted items are blocked.", 403);
-  }
+  let resolvedItem: {
+    id: string;
+    name: string;
+    packSize: string;
+    pricePaise: number;
+    productUrl: string | null;
+  };
 
-  const catalogItem = CATALOG_ITEMS.find((i) => i.id === input.catalogItemId);
-  if (!catalogItem) throw new DomainRuleError("Catalog item not found.", 404);
+  if (input.catalogItemId) {
+    const restrictedCheck = isItemRestricted(input.catalogItemId);
+    if (restrictedCheck.restricted) {
+      throw new DomainRuleError(restrictedCheck.reason ?? "Restricted items are blocked.", 403);
+    }
+
+    const catalogItem = CATALOG_ITEMS.find((i) => i.id === input.catalogItemId);
+    if (!catalogItem) throw new DomainRuleError("Catalog item not found.", 404);
+    resolvedItem = {
+      id: catalogItem.id,
+      name: catalogItem.name,
+      packSize: catalogItem.packSize,
+      pricePaise: catalogItem.pricePaise,
+      productUrl: input.productUrl?.trim() || null,
+    };
+  } else {
+    const cleanName = input.name?.trim() ?? "";
+    const cleanPack = input.packSize?.trim() ?? "";
+    const pricePaise = Math.round(Number(input.unitPricePaise ?? 0));
+    if (cleanName.length < 2) {
+      throw new DomainRuleError("Item name must be at least 2 characters.");
+    }
+    if (cleanPack.length < 1) {
+      throw new DomainRuleError("Pack size is required (e.g. 500 ml, 70 g, 1 pack).");
+    }
+    if (pricePaise < 100 || pricePaise > 500_000) {
+      throw new DomainRuleError("Price must be between Rs 1 and Rs 5,000.");
+    }
+    if (RESTRICTED_CUSTOM_ITEM_RE.test(cleanName)) {
+      throw new DomainRuleError(
+        "Age-restricted items (alcohol, tobacco, vape, nicotine) are not allowed in CartCircle.",
+        403
+      );
+    }
+    let safeUrl: string | null = null;
+    if (input.productUrl?.trim()) {
+      try {
+        const parsed = new URL(input.productUrl.trim());
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+          throw new Error("bad protocol");
+        }
+        safeUrl = parsed.toString();
+      } catch {
+        throw new DomainRuleError("Product link must be a valid http:// or https:// URL.");
+      }
+    }
+    resolvedItem = {
+      id: normalizeCustomItemKey(cleanName, cleanPack),
+      name: cleanName,
+      packSize: cleanPack,
+      pricePaise,
+      productUrl: safeUrl,
+    };
+  }
 
   await db.transaction(async (tx) => {
     const circle = await tx.queryOne<CircleRow>("SELECT * FROM circles WHERE id = $1", [
@@ -636,6 +774,17 @@ export async function addItemToCircle(
 
     const nowIso = new Date().toISOString();
     if (!existingMember) {
+      const distanceMeters = haversineMeters(
+        { lat: Number(user.lat), lng: Number(user.lng) },
+        { lat: Number(circle.center_lat), lng: Number(circle.center_lng) }
+      );
+      if (distanceMeters > Number(circle.radius_meters)) {
+        throw new DomainRuleError(
+          `You are ${Math.round(distanceMeters)} m away from this circle's ${circle.radius_meters} m radius. Only neighbours inside the radius can join.`,
+          403
+        );
+      }
+
       await tx.execute(
         `INSERT INTO circle_members (id, circle_id, user_id, role, member_lat, member_lng, joined_at)
          VALUES ($1, $2, $3, 'member', $4, $5, $6)`,
@@ -650,30 +799,31 @@ export async function addItemToCircle(
       );
     }
 
-    const lockAmountPaise = catalogItem.pricePaise * input.qty;
+    const lockAmountPaise = resolvedItem.pricePaise * input.qty;
 
     const txRes = await postLedgerEntriesTx(tx, {
       idempotencyKey: input.idempotencyKey,
       circleId: input.circleId,
       txType: "lock",
-      note: `Locked for ${input.qty}x ${catalogItem.name}`,
+      note: `Locked for ${input.qty}x ${resolvedItem.name}`,
       postings: buildLockPostings(input.userId, lockAmountPaise),
     });
 
     if (!txRes.deduplicated) {
       const itemId = `bi_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       await tx.execute(
-        `INSERT INTO basket_items (id, circle_id, member_id, catalog_item_id, name, pack_size, qty, unit_price_paise, status, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9)`,
+        `INSERT INTO basket_items (id, circle_id, member_id, catalog_item_id, name, pack_size, qty, unit_price_paise, product_url, status, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active', $10)`,
         [
           itemId,
           input.circleId,
           input.userId,
-          catalogItem.id,
-          catalogItem.name,
-          catalogItem.packSize,
+          resolvedItem.id,
+          resolvedItem.name,
+          resolvedItem.packSize,
           input.qty,
-          catalogItem.pricePaise,
+          resolvedItem.pricePaise,
+          resolvedItem.productUrl,
           nowIso,
         ]
       );
@@ -933,11 +1083,302 @@ export async function checkInReady(
   return getCircleDetail(db, input.circleId, input.userId);
 }
 
-export async function placeOrderHost(
+export async function lockCartHost(
   db: DbAdapter,
   input: { circleId: string; hostUserId: string }
 ): Promise<CircleDetailData> {
   await db.transaction(async (tx) => {
+    const circle = await tx.queryOne<CircleRow>("SELECT * FROM circles WHERE id = $1", [
+      input.circleId,
+    ]);
+    if (!circle) throw new DomainRuleError("Circle not found.", 404);
+    if (circle.host_id !== input.hostUserId) {
+      throw new DomainRuleError("Only the host can lock the cart.", 403);
+    }
+
+    const members = await tx.query<{ checked_in_at: string | null }>(
+      "SELECT checked_in_at FROM circle_members WHERE circle_id = $1 AND status = 'active'",
+      [circle.id]
+    );
+    const totalBasketPaise = await getCircleTotalPaise(tx, circle.id);
+
+    assertCircleTransition(circle.status, "LOCKED", {
+      totalMembers: members.length,
+      checkedInMembers: members.filter((m) => Boolean(m.checked_in_at)).length,
+      confirmedMembers: 0,
+      openDisputesCount: 0,
+      totalBasketPaise,
+      thresholdPaise: Number(circle.threshold_paise),
+      nowMs: Date.now(),
+      closesAtMs: new Date(circle.closes_at).getTime(),
+    });
+
+    await tx.execute("UPDATE circles SET status = 'LOCKED' WHERE id = $1 AND status = 'READY_CHECK'", [
+      circle.id,
+    ]);
+  });
+
+  return getCircleDetail(db, input.circleId, input.hostUserId);
+}
+
+export async function unlockCartHost(
+  db: DbAdapter,
+  input: { circleId: string; hostUserId: string }
+): Promise<CircleDetailData> {
+  await db.transaction(async (tx) => {
+    const circle = await tx.queryOne<CircleRow>("SELECT * FROM circles WHERE id = $1", [
+      input.circleId,
+    ]);
+    if (!circle) throw new DomainRuleError("Circle not found.", 404);
+    if (circle.host_id !== input.hostUserId) {
+      throw new DomainRuleError("Only the host can unlock the cart.", 403);
+    }
+
+    const totalBasketPaise = await getCircleTotalPaise(tx, circle.id);
+    assertCircleTransition(circle.status, "READY_CHECK", {
+      totalMembers: 1,
+      checkedInMembers: 0,
+      confirmedMembers: 0,
+      openDisputesCount: 0,
+      totalBasketPaise,
+      thresholdPaise: Number(circle.threshold_paise),
+      nowMs: Date.now(),
+      closesAtMs: new Date(circle.closes_at).getTime(),
+    });
+
+    await tx.execute("UPDATE circles SET status = 'READY_CHECK' WHERE id = $1 AND status = 'LOCKED'", [
+      circle.id,
+    ]);
+  });
+
+  return getCircleDetail(db, input.circleId, input.hostUserId);
+}
+
+export async function cancelCircleHost(
+  db: DbAdapter,
+  input: { circleId: string; hostUserId: string }
+): Promise<CircleDetailData> {
+  await db.transaction(async (tx) => {
+    const circle = await tx.queryOne<CircleRow>("SELECT * FROM circles WHERE id = $1", [
+      input.circleId,
+    ]);
+    if (!circle) throw new DomainRuleError("Circle not found.", 404);
+    if (circle.host_id !== input.hostUserId) {
+      throw new DomainRuleError("Only the host can cancel this circle.", 403);
+    }
+    if (circle.status !== "OPEN" && circle.status !== "READY_CHECK" && circle.status !== "LOCKED") {
+      throw new DomainRuleError(
+        `Circle can only be cancelled before ordering (currently ${circle.status}).`
+      );
+    }
+
+    const totalBasketPaise = await getCircleTotalPaise(tx, circle.id);
+    assertCircleTransition(circle.status, "CANCELLED", {
+      totalMembers: 1,
+      checkedInMembers: 0,
+      confirmedMembers: 0,
+      openDisputesCount: 0,
+      totalBasketPaise,
+      thresholdPaise: Number(circle.threshold_paise),
+      nowMs: Date.now(),
+      closesAtMs: new Date(circle.closes_at).getTime(),
+    });
+
+    const nowIso = new Date().toISOString();
+    const items = await tx.query<{
+      id: string;
+      member_id: string;
+      qty: number;
+      unit_price_paise: number;
+      name: string;
+    }>(
+      "SELECT id, member_id, qty, unit_price_paise, name FROM basket_items WHERE circle_id = $1 AND status = 'active'",
+      [circle.id]
+    );
+
+    for (const it of items) {
+      const amt = Number(it.qty) * Number(it.unit_price_paise);
+      await tx.execute("UPDATE basket_items SET status = 'cancelled_pre', updated_at = $1 WHERE id = $2", [
+        nowIso,
+        it.id,
+      ]);
+      await postLedgerEntriesTx(tx, {
+        idempotencyKey: `host_cancel_refund:${circle.id}:${it.id}`,
+        circleId: circle.id,
+        txType: "refund",
+        note: `Host cancelled circle before ordering: ${it.name}`,
+        postings: buildUnlockPostings(it.member_id, amt),
+      });
+    }
+
+    assertCircleTransition("CANCELLED", "REFUNDED", {
+      totalMembers: 1,
+      checkedInMembers: 0,
+      confirmedMembers: 0,
+      openDisputesCount: 0,
+      totalBasketPaise: 0,
+      thresholdPaise: Number(circle.threshold_paise),
+      nowMs: Date.now(),
+      closesAtMs: new Date(circle.closes_at).getTime(),
+    });
+
+    await tx.execute("UPDATE circles SET status = 'REFUNDED' WHERE id = $1", [circle.id]);
+  });
+
+  return getCircleDetail(db, input.circleId, input.hostUserId);
+}
+
+async function sendSingleMemberOrderEmail(
+  db: DbAdapter,
+  circle: CircleRow,
+  member: { userId: string; firstName: string; email: string | null },
+  memberItems: Array<{ name: string; packSize: string; qty: number; totalPaise: number }>
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const existingLog = await db.queryOne<{ id: string; attempts: number }>(
+    "SELECT id, attempts FROM order_email_logs WHERE circle_id = $1 AND user_id = $2",
+    [circle.id, member.userId]
+  );
+
+  const deliveryText = circle.delivery_location?.trim() || circle.pickup_landmark;
+  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    `${Number(circle.pickup_lat)},${Number(circle.pickup_lng)}`
+  )}`;
+  const platformLabel = BRAND_CONFIG.platforms[circle.platform].label;
+
+  let status: "sent" | "failed" = "failed";
+  let errorMessage: string | null = null;
+  let sentAt: string | null = null;
+
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || "onboarding@resend.dev";
+
+  if (!member.email) {
+    errorMessage = "Member has no email address on file.";
+  } else if (!apiKey) {
+    errorMessage = "RESEND_API_KEY is not configured on the server.";
+  } else {
+    const itemsHtml =
+      memberItems.length > 0
+        ? memberItems
+            .map(
+              (i) =>
+                `<li>${i.qty}x ${i.name} (${i.packSize}) — ${formatRupees(i.totalPaise)}</li>`
+            )
+            .join("")
+        : "<li>No active items under your name</li>";
+    const itemsText =
+      memberItems.length > 0
+        ? memberItems
+            .map((i) => `- ${i.qty}x ${i.name} (${i.packSize}) — ${formatRupees(i.totalPaise)}`)
+            .join("\n")
+        : "- No active items under your name";
+
+    try {
+      const resend = new Resend(apiKey);
+      const res = await resend.emails.send({
+        from: fromEmail,
+        to: member.email,
+        subject: `Order placed on ${platformLabel} — ${circle.title}`,
+        text: `Hi ${member.firstName},\n\nThe host has placed your ${platformLabel} circle order.\nDelivery location: ${deliveryText}\nGoogle Maps: ${mapsUrl}\n\nYour items:\n${itemsText}\n`,
+        html: `
+          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a2420; max-width: 520px;">
+            <h2 style="color: #0B3D2E; margin-bottom: 6px;">Order placed on ${platformLabel}</h2>
+            <p style="margin: 0 0 12px;">Hi ${member.firstName}, the host has placed the order for <strong>${circle.title}</strong>.</p>
+            <p style="margin: 0 0 6px;"><strong>Delivery location:</strong> ${deliveryText}</p>
+            <p style="margin: 0 0 16px;"><a href="${mapsUrl}" style="color: #0B3D2E; font-weight: 600;">Open delivery spot in Google Maps</a></p>
+            <p style="margin: 0 0 6px;"><strong>Your items:</strong></p>
+            <ul style="margin: 0; padding-left: 18px;">${itemsHtml}</ul>
+          </div>
+        `,
+      });
+      if (res.error) {
+        errorMessage = res.error.message;
+      } else {
+        status = "sent";
+        sentAt = nowIso;
+      }
+    } catch (err) {
+      errorMessage = err instanceof Error ? err.message : "Email send failed.";
+    }
+  }
+
+  if (existingLog) {
+    await db.execute(
+      `UPDATE order_email_logs
+       SET email = $1, status = $2, error_message = $3, attempts = $4, last_attempt_at = $5, sent_at = $6
+       WHERE id = $7`,
+      [
+        member.email ?? "missing",
+        status,
+        errorMessage,
+        Number(existingLog.attempts) + 1,
+        nowIso,
+        sentAt,
+        existingLog.id,
+      ]
+    );
+  } else {
+    await db.execute(
+      `INSERT INTO order_email_logs (id, circle_id, user_id, email, status, error_message, attempts, last_attempt_at, sent_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8)`,
+      [
+        `eml_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        circle.id,
+        member.userId,
+        member.email ?? "missing",
+        status,
+        errorMessage,
+        nowIso,
+        sentAt,
+      ]
+    );
+  }
+}
+
+async function dispatchOrderEmails(
+  db: DbAdapter,
+  circle: CircleRow,
+  onlyUserIds?: Set<string>
+): Promise<void> {
+  const members = await db.query<{ userId: string; firstName: string; email: string | null }>(
+    `SELECT cm.user_id AS "userId", u.first_name AS "firstName", u.email AS email
+     FROM circle_members cm
+     JOIN users u ON u.id = cm.user_id
+     WHERE cm.circle_id = $1 AND cm.status = 'active'`,
+    [circle.id]
+  );
+
+  const items = await db.query<{
+    member_id: string;
+    name: string;
+    pack_size: string;
+    qty: number;
+    unit_price_paise: number;
+  }>(
+    "SELECT member_id, name, pack_size, qty, unit_price_paise FROM basket_items WHERE circle_id = $1 AND status IN ('active', 'claimed')",
+    [circle.id]
+  );
+
+  for (const m of members) {
+    if (onlyUserIds && !onlyUserIds.has(m.userId)) continue;
+    const memberItems = items
+      .filter((i) => i.member_id === m.userId)
+      .map((i) => ({
+        name: i.name,
+        packSize: i.pack_size,
+        qty: Number(i.qty),
+        totalPaise: Number(i.qty) * Number(i.unit_price_paise),
+      }));
+    await sendSingleMemberOrderEmail(db, circle, m, memberItems);
+  }
+}
+
+export async function placeOrderHost(
+  db: DbAdapter,
+  input: { circleId: string; hostUserId: string; deliveryLocation?: string }
+): Promise<CircleDetailData> {
+  const updatedCircle = await db.transaction(async (tx) => {
     const circle = await tx.queryOne<CircleRow>("SELECT * FROM circles WHERE id = $1", [
       input.circleId,
     ]);
@@ -963,11 +1404,47 @@ export async function placeOrderHost(
       closesAtMs: new Date(circle.closes_at).getTime(),
     });
 
-    await tx.execute("UPDATE circles SET status = 'ORDERED', ordered_at = $1 WHERE id = $2", [
-      new Date().toISOString(),
-      circle.id,
-    ]);
+    const deliveryLoc = input.deliveryLocation?.trim() || circle.pickup_landmark;
+    const res = await tx.execute(
+      `UPDATE circles
+       SET status = 'ORDERED', ordered_at = $1, delivery_location = $2
+       WHERE id = $3 AND status IN ('LOCKED', 'READY_CHECK')`,
+      [new Date().toISOString(), deliveryLoc, circle.id]
+    );
+    if (res.changes !== 1) {
+      throw new DomainRuleError("Order has already been placed for this circle.", 409);
+    }
+
+    return { ...circle, status: "ORDERED" as CircleStatus, delivery_location: deliveryLoc };
   });
+
+  await dispatchOrderEmails(db, updatedCircle);
+  return getCircleDetail(db, input.circleId, input.hostUserId);
+}
+
+export async function retryFailedOrderEmails(
+  db: DbAdapter,
+  input: { circleId: string; hostUserId: string }
+): Promise<CircleDetailData> {
+  const circle = await db.queryOne<CircleRow>("SELECT * FROM circles WHERE id = $1", [
+    input.circleId,
+  ]);
+  if (!circle) throw new DomainRuleError("Circle not found.", 404);
+  if (circle.host_id !== input.hostUserId) {
+    throw new DomainRuleError("Only the host can retry failed emails.", 403);
+  }
+
+  const failedRows = await db.query<{ user_id: string }>(
+    "SELECT user_id FROM order_email_logs WHERE circle_id = $1 AND status = 'failed'",
+    [circle.id]
+  );
+  if (failedRows.length > 0) {
+    await dispatchOrderEmails(
+      db,
+      circle,
+      new Set(failedRows.map((r) => r.user_id))
+    );
+  }
 
   return getCircleDetail(db, input.circleId, input.hostUserId);
 }
@@ -1392,6 +1869,66 @@ export async function runSweep(db: DbAdapter, nowMs: number = Date.now()): Promi
       await tx.execute("UPDATE circles SET status = 'REFUNDED' WHERE id = $1", [c.id]);
     }
 
+    // READY circles not locked/ordered within 30 minutes after closing time also expire and auto-refund
+    const readyExpiryCutoffIso = new Date(nowMs - 30 * 60_000).toISOString();
+    const expiredReadyCircles = await tx.query<CircleRow>(
+      "SELECT * FROM circles WHERE status = 'READY_CHECK' AND closes_at <= $1",
+      [readyExpiryCutoffIso]
+    );
+
+    for (const c of expiredReadyCircles) {
+      const total = await getCircleTotalPaise(tx, c.id);
+      assertCircleTransition("READY_CHECK", "EXPIRED", {
+        totalMembers: 1,
+        checkedInMembers: 0,
+        confirmedMembers: 0,
+        openDisputesCount: 0,
+        totalBasketPaise: total,
+        thresholdPaise: Number(c.threshold_paise),
+        nowMs,
+        closesAtMs: new Date(c.closes_at).getTime(),
+      });
+
+      const items = await tx.query<{
+        id: string;
+        member_id: string;
+        qty: number;
+        unit_price_paise: number;
+        name: string;
+      }>(
+        "SELECT id, member_id, qty, unit_price_paise, name FROM basket_items WHERE circle_id = $1 AND status = 'active'",
+        [c.id]
+      );
+
+      for (const it of items) {
+        const amt = Number(it.qty) * Number(it.unit_price_paise);
+        await tx.execute("UPDATE basket_items SET status = 'cancelled_pre', updated_at = $1 WHERE id = $2", [
+          nowIso,
+          it.id,
+        ]);
+        await postLedgerEntriesTx(tx, {
+          idempotencyKey: `expire_ready_refund:${c.id}:${it.id}`,
+          circleId: c.id,
+          txType: "refund",
+          note: `Auto-refund (READY circle not locked within 30m of closing): ${it.name}`,
+          postings: buildUnlockPostings(it.member_id, amt),
+        });
+      }
+
+      assertCircleTransition("EXPIRED", "REFUNDED", {
+        totalMembers: 1,
+        checkedInMembers: 0,
+        confirmedMembers: 0,
+        openDisputesCount: 0,
+        totalBasketPaise: 0,
+        thresholdPaise: Number(c.threshold_paise),
+        nowMs,
+        closesAtMs: new Date(c.closes_at).getTime(),
+      });
+
+      await tx.execute("UPDATE circles SET status = 'REFUNDED' WHERE id = $1", [c.id]);
+    }
+
     const confirmingCircles = await tx.query<CircleRow>(
       "SELECT * FROM circles WHERE status = 'CONFIRMING' AND auto_confirm_at IS NOT NULL AND auto_confirm_at <= $1",
       [nowIso]
@@ -1407,4 +1944,48 @@ export async function runSweep(db: DbAdapter, nowMs: number = Date.now()): Promi
       }
     }
   });
+}
+
+export async function updatePickupLandmark(
+  db: DbAdapter,
+  input: {
+    circleId: string;
+    hostUserId: string;
+    landmarkId: string;
+  }
+): Promise<CircleDetailData> {
+  const landmark = INDORE_PUBLIC_LANDMARKS.find((lm) => lm.id === input.landmarkId);
+  if (!landmark) {
+    throw new DomainRuleError("Selected public landmark was not found.", 404);
+  }
+
+  await db.transaction(async (tx) => {
+    const circle = await tx.queryOne<CircleRow>("SELECT * FROM circles WHERE id = $1", [
+      input.circleId,
+    ]);
+    if (!circle) throw new DomainRuleError("Circle not found.", 404);
+    if (circle.host_id !== input.hostUserId) {
+      throw new DomainRuleError("Only the host can change the pickup landmark.", 403);
+    }
+    if (circle.status === "CLOSED" || circle.status === "REFUNDED" || circle.status === "EXPIRED") {
+      throw new DomainRuleError(`Pickup point cannot be changed while circle is ${circle.status}.`);
+    }
+    if (
+      Boolean(circle.women_safety_only) &&
+      landmark.kind !== "society_gate" &&
+      landmark.kind !== "campus_gate"
+    ) {
+      throw new DomainRuleError(
+        "Women-safety mode is enabled: pickup point must be a guarded society or campus gate.",
+        400
+      );
+    }
+
+    await tx.execute(
+      "UPDATE circles SET pickup_lat = $1, pickup_lng = $2, pickup_landmark = $3 WHERE id = $4",
+      [landmark.lat, landmark.lng, landmark.name, circle.id]
+    );
+  });
+
+  return getCircleDetail(db, input.circleId, input.hostUserId);
 }

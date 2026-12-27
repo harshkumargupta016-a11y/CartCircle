@@ -172,6 +172,7 @@ const PG_SCHEMA_STATEMENTS = [
     women_safety_only INTEGER NOT NULL DEFAULT 0,
     closes_at TEXT NOT NULL,
     ordered_at TEXT,
+    delivery_location TEXT,
     delivered_at TEXT,
     auto_confirm_at TEXT,
     bill_image_url TEXT,
@@ -201,6 +202,7 @@ const PG_SCHEMA_STATEMENTS = [
     pack_size TEXT NOT NULL,
     qty INTEGER NOT NULL,
     unit_price_paise INTEGER NOT NULL,
+    product_url TEXT,
     status TEXT NOT NULL DEFAULT 'active',
     updated_at TEXT NOT NULL
   )`,
@@ -274,11 +276,33 @@ const PG_SCHEMA_STATEMENTS = [
     notes TEXT,
     created_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS order_email_logs (
+    id TEXT PRIMARY KEY,
+    circle_id TEXT NOT NULL REFERENCES circles(id),
+    user_id TEXT NOT NULL REFERENCES users(id),
+    email TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error_message TEXT,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    last_attempt_at TEXT NOT NULL,
+    sent_at TEXT,
+    UNIQUE(circle_id, user_id)
+  )`,
 ];
 
 export async function initSchemaOnAdapter(adapter: DbAdapter): Promise<void> {
   for (const stmt of PG_SCHEMA_STATEMENTS) {
     await adapter.execute(stmt);
+  }
+  try {
+    await adapter.execute("ALTER TABLE basket_items ADD COLUMN product_url TEXT");
+  } catch {
+    // Column already exists
+  }
+  try {
+    await adapter.execute("ALTER TABLE circles ADD COLUMN delivery_location TEXT");
+  } catch {
+    // Column already exists
   }
   // Safe column migration for pre-existing local SQLite databases without email column
   if (adapter.driver === "sqlite") {

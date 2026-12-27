@@ -21,6 +21,11 @@ export default function StartCirclePage() {
     BRAND_CONFIG.platforms.zepto.freeDeliveryThresholdPaise / 100
   );
   const [windowMinutes, setWindowMinutes] = useState(10);
+  const [useCustomTime, setUseCustomTime] = useState(false);
+  const [closingTime, setClosingTime] = useState(() => {
+    const d = new Date(Date.now() + 15 * 60_000);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  });
   const [radiusMeters, setRadiusMeters] = useState<number>(BRAND_CONFIG.defaultRadiusMeters);
   const [womenSafetyOnly, setWomenSafetyOnly] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -30,10 +35,23 @@ export default function StartCirclePage() {
     setThresholdRupees(BRAND_CONFIG.platforms[next].freeDeliveryThresholdPaise / 100);
   };
 
+  const buildCustomClosesAtIso = (): string | undefined => {
+    if (!useCustomTime || !closingTime) return undefined;
+    const [hh, mm] = closingTime.split(":").map(Number);
+    if (Number.isNaN(hh) || Number.isNaN(mm)) return undefined;
+    const target = new Date();
+    target.setHours(hh, mm, 0, 0);
+    if (target.getTime() <= Date.now()) {
+      target.setDate(target.getDate() + 1);
+    }
+    return target.toISOString();
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
+      const closesAt = buildCustomClosesAtIso();
       const res = await fetch("/api/circles", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -43,6 +61,7 @@ export default function StartCirclePage() {
           platform,
           thresholdPaise: Math.round(thresholdRupees * 100),
           windowMinutes,
+          ...(closesAt ? { closesAt } : {}),
           radiusMeters,
           womenSafetyOnly,
         }),
@@ -172,19 +191,19 @@ export default function StartCirclePage() {
             <div className="grid gap-4 sm:grid-cols-2">
               <fieldset className="space-y-1.5">
                 <legend className="text-sm font-semibold text-[var(--cc-ink)]">
-                  5. Pooling window
+                  5. Closing time
                 </legend>
                 <div className="flex flex-wrap gap-2 pt-1">
                   {[
-                    { min: 8, label: "8 min (Quick)" },
+                    { min: 8, label: "8 min" },
                     { min: 10, label: "10 min" },
-                    { min: 25, label: "25 min (Scheduled)" },
+                    { min: 25, label: "25 min" },
                   ].map((opt) => (
                     <label
                       key={opt.min}
                       className={[
                         "inline-flex min-h-11 items-center gap-2 rounded-[var(--cc-radius-md)] border px-3 text-xs font-medium cursor-pointer",
-                        windowMinutes === opt.min
+                        !useCustomTime && windowMinutes === opt.min
                           ? "border-[var(--cc-green)] bg-[var(--cc-surface-mint)] text-[var(--cc-green)]"
                           : "border-[var(--cc-border)] bg-[var(--cc-surface)]",
                       ].join(" ")}
@@ -192,14 +211,45 @@ export default function StartCirclePage() {
                       <input
                         type="radio"
                         name="window"
-                        checked={windowMinutes === opt.min}
-                        onChange={() => setWindowMinutes(opt.min)}
+                        checked={!useCustomTime && windowMinutes === opt.min}
+                        onChange={() => {
+                          setUseCustomTime(false);
+                          setWindowMinutes(opt.min);
+                        }}
                         className="accent-[var(--cc-green)]"
                       />
                       <span>{opt.label}</span>
                     </label>
                   ))}
+                  <label
+                    className={[
+                      "inline-flex min-h-11 items-center gap-2 rounded-[var(--cc-radius-md)] border px-3 text-xs font-medium cursor-pointer",
+                      useCustomTime
+                        ? "border-[var(--cc-green)] bg-[var(--cc-surface-mint)] text-[var(--cc-green)]"
+                        : "border-[var(--cc-border)] bg-[var(--cc-surface)]",
+                    ].join(" ")}
+                  >
+                    <input
+                      type="radio"
+                      name="window"
+                      checked={useCustomTime}
+                      onChange={() => setUseCustomTime(true)}
+                      className="accent-[var(--cc-green)]"
+                    />
+                    <span>Custom time</span>
+                  </label>
                 </div>
+                {useCustomTime ? (
+                  <input
+                    id="circle-closing-time"
+                    type="time"
+                    required
+                    value={closingTime}
+                    onChange={(e) => setClosingTime(e.target.value)}
+                    aria-label="Custom closing time"
+                    className="mt-2 w-full min-h-11 rounded-[var(--cc-radius-md)] border border-[var(--cc-border-strong)] bg-[var(--cc-bg)] px-3 text-sm text-[var(--cc-ink)] tabular-nums"
+                  />
+                ) : null}
               </fieldset>
 
               <div>

@@ -3,6 +3,7 @@ import { BRAND_CONFIG } from "./brand";
 export type CircleStatus =
   | "OPEN"
   | "READY_CHECK"
+  | "LOCKED"
   | "ORDERED"
   | "DELIVERED"
   | "CONFIRMING"
@@ -26,7 +27,8 @@ export interface TransitionContext {
 
 const ALLOWED_TRANSITIONS: Record<CircleStatus, CircleStatus[]> = {
   OPEN: ["READY_CHECK", "EXPIRED", "CANCELLED"],
-  READY_CHECK: ["OPEN", "ORDERED", "EXPIRED", "CANCELLED"],
+  READY_CHECK: ["OPEN", "LOCKED", "ORDERED", "EXPIRED", "CANCELLED"],
+  LOCKED: ["READY_CHECK", "ORDERED", "EXPIRED", "CANCELLED"],
   ORDERED: ["DELIVERED", "CANCELLED"],
   DELIVERED: ["CONFIRMING"],
   CONFIRMING: ["CLOSED"],
@@ -86,7 +88,17 @@ export function assertCircleTransition(
     }
   }
 
-  if (from === "READY_CHECK" && to === "ORDERED") {
+  if (from === "READY_CHECK" && to === "LOCKED") {
+    if (ctx.totalBasketPaise < ctx.thresholdPaise) {
+      throw new InvalidStateTransitionError(
+        from,
+        to,
+        "Basket total must meet the threshold before locking the cart."
+      );
+    }
+  }
+
+  if ((from === "READY_CHECK" || from === "LOCKED") && to === "ORDERED") {
     if (ctx.totalBasketPaise < ctx.thresholdPaise) {
       throw new InvalidStateTransitionError(
         from,
@@ -94,7 +106,7 @@ export function assertCircleTransition(
         "Basket total dropped below threshold before placing order."
       );
     }
-    if (!isReadyCheckSatisfied(ctx.checkedInMembers, ctx.totalMembers)) {
+    if (from === "READY_CHECK" && !isReadyCheckSatisfied(ctx.checkedInMembers, ctx.totalMembers)) {
       throw new InvalidStateTransitionError(
         from,
         to,
@@ -112,7 +124,7 @@ export function assertCircleTransition(
     }
   }
 
-  if (from === "READY_CHECK" && to === "EXPIRED") {
+  if ((from === "READY_CHECK" || from === "LOCKED") && to === "EXPIRED") {
     if (ctx.nowMs < ctx.closesAtMs) {
       throw new InvalidStateTransitionError(from, to, "Circle countdown timer has not ended yet.");
     }

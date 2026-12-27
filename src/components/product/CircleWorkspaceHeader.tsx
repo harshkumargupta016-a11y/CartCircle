@@ -167,7 +167,7 @@ export function CircleWorkspaceHeader({ circle }: { circle: CircleDetailData }) 
               <Badge tone="green">{circle.platformLabel}</Badge>
               <Badge
                 tone={
-                  circle.status === "OPEN"
+                  circle.status === "OPEN" || circle.status === "LOCKED"
                     ? "amber"
                     : circle.status === "CLOSED" || circle.status === "READY_CHECK"
                       ? "mint"
@@ -176,7 +176,7 @@ export function CircleWorkspaceHeader({ circle }: { circle: CircleDetailData }) 
                         : "neutral"
                 }
               >
-                {circle.status.replace("_", " ")}
+                {circle.status === "READY_CHECK" ? "READY" : circle.status.replace("_", " ")}
               </Badge>
               <span className="text-xs text-[var(--cc-ink-muted)]">{circle.locality}</span>
             </div>

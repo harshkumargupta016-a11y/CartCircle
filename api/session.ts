@@ -56,7 +56,8 @@ export async function getActiveUser(db: DbAdapter, req: Request): Promise<AppUse
       : undefined;
 
   const jwtUserId = jwtCookie ? verifySessionToken(jwtCookie) : null;
-  const candidateId = jwtUserId || demoCookie || "user_aarav";
+  const candidateId = jwtUserId || demoCookie;
+  if (!candidateId) return null;
 
   const row = await db.queryOne<{
     id: string;

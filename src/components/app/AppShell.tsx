@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   Compass,
+  LogOut,
   PlusCircle,
   Shield,
   User,
@@ -31,27 +32,30 @@ export function AppShell({
   onUserChanged?: () => void;
 }) {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const { notify } = useToast();
 
   const [user, setUser] = useState<AppUserSummary | null>(null);
   const [demoUsers, setDemoUsers] = useState<AppUserSummary[]>([]);
   const [walletAvailable, setWalletAvailable] = useState<number | null>(null);
   const [switching, setSwitching] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const loadHeaderState = async () => {
     try {
-      const [authRes, walletRes] = await Promise.all([
-        fetch("/api/auth", { cache: "no-store" }),
-        fetch("/api/wallet", { cache: "no-store" }),
-      ]);
-      if (authRes.ok) {
-        const authData = await authRes.json();
-        setUser(authData.user);
-        setDemoUsers(authData.demoUsers ?? []);
-      }
-      if (walletRes.ok) {
-        const wData = await walletRes.json();
-        setWalletAvailable(wData.wallet?.availablePaise ?? 0);
+      const authRes = await fetch("/api/auth", { cache: "no-store" });
+      if (!authRes.ok) return;
+      const authData = await authRes.json();
+      setUser(authData.user);
+      setDemoUsers(authData.demoUsers ?? []);
+      if (authData.user) {
+        const walletRes = await fetch("/api/wallet", { cache: "no-store" });
+        if (walletRes.ok) {
+          const wData = await walletRes.json();
+          setWalletAvailable(wData.wallet?.availablePaise ?? 0);
+        }
+      } else {
+        setWalletAvailable(null);
       }
     } catch {
       // Ignore transient network errors
@@ -60,20 +64,21 @@ export function AppShell({
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      fetch("/api/auth", { cache: "no-store" }),
-      fetch("/api/wallet", { cache: "no-store" }),
-    ])
-      .then(async ([authRes, walletRes]) => {
+    fetch("/api/auth", { cache: "no-store" })
+      .then(async (authRes) => {
+        if (cancelled || !authRes.ok) return;
+        const authData = await authRes.json();
         if (cancelled) return;
-        if (authRes.ok) {
-          const authData = await authRes.json();
-          setUser(authData.user);
-          setDemoUsers(authData.demoUsers ?? []);
-        }
-        if (walletRes.ok) {
-          const wData = await walletRes.json();
-          setWalletAvailable(wData.wallet?.availablePaise ?? 0);
+        setUser(authData.user);
+        setDemoUsers(authData.demoUsers ?? []);
+        if (authData.user) {
+          const walletRes = await fetch("/api/wallet", { cache: "no-store" });
+          if (!cancelled && walletRes.ok) {
+            const wData = await walletRes.json();
+            setWalletAvailable(wData.wallet?.availablePaise ?? 0);
+          }
+        } else {
+          setWalletAvailable(null);
         }
       })
       .catch(() => {});
@@ -83,6 +88,7 @@ export function AppShell({
   }, [pathname]);
 
   const handleSwitchUser = async (userId: string) => {
+    if (!userId) return;
     setSwitching(true);
     try {
       const res = await fetch("/api/auth", {
@@ -98,6 +104,19 @@ export function AppShell({
       }
     } finally {
       setSwitching(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      setUser(null);
+      setWalletAvailable(null);
+      notify("Signed out successfully.", "info");
+      navigate("/app/onboarding", { replace: true });
+    } finally {
+      setLoggingOut(false);
     }
   };
 
@@ -135,7 +154,7 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2.5">
-            {walletAvailable !== null ? (
+            {user && walletAvailable !== null ? (
               <Link
                 to="/app/wallet"
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--cc-radius-pill)] border border-[#c3decb] bg-[var(--cc-surface-mint)] px-3 text-xs font-semibold text-[var(--cc-green)] tabular-nums"
@@ -147,28 +166,45 @@ export function AppShell({
             ) : null}
 
             <div className="flex items-center gap-1.5">
-              <label htmlFor="demo-user-switch" className="visually-hidden">
-                Active demo neighbour
-              </label>
-              <select
-                id="demo-user-switch"
-                value={user?.id ?? ""}
-                disabled={switching || demoUsers.length === 0}
-                onChange={(e) => handleSwitchUser(e.target.value)}
-                className="min-h-11 rounded-[var(--cc-radius-md)] border border-[var(--cc-border-strong)] bg-[var(--cc-bg)] px-2.5 text-xs font-medium text-[var(--cc-ink)] max-w-[160px]"
-              >
-                {demoUsers.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.firstName} ({u.locality})
-                  </option>
-                ))}
-              </select>
-              <Link
-                to="/app/onboarding"
-                className="hidden sm:inline-flex min-h-11 items-center rounded-[var(--cc-radius-md)] border border-[var(--cc-border)] px-2.5 text-xs font-medium text-[var(--cc-ink-muted)] hover:bg-[var(--cc-surface-warm)]"
-              >
-                OTP Login
-              </Link>
+              {demoUsers.length > 0 ? (
+                <>
+                  <label htmlFor="demo-user-switch" className="visually-hidden">
+                    Active demo neighbour
+                  </label>
+                  <select
+                    id="demo-user-switch"
+                    value={user?.id ?? ""}
+                    disabled={switching}
+                    onChange={(e) => handleSwitchUser(e.target.value)}
+                    className="min-h-11 rounded-[var(--cc-radius-md)] border border-[var(--cc-border-strong)] bg-[var(--cc-bg)] px-2.5 text-xs font-medium text-[var(--cc-ink)] max-w-[160px]"
+                  >
+                    {!user ? <option value="">Switch demo user</option> : null}
+                    {demoUsers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.firstName} ({u.locality})
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : null}
+              {user ? (
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  disabled={loggingOut}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--cc-radius-md)] border border-[var(--cc-border-strong)] px-2.5 text-xs font-semibold text-[var(--cc-ink)] hover:bg-[var(--cc-surface-warm)] disabled:opacity-60 cursor-pointer"
+                >
+                  <Icon icon={LogOut} size={14} />
+                  <span className="hidden sm:inline">{loggingOut ? "Signing out..." : "Logout"}</span>
+                </button>
+              ) : (
+                <Link
+                  to="/app/onboarding"
+                  className="hidden sm:inline-flex min-h-11 items-center rounded-[var(--cc-radius-md)] border border-[var(--cc-border)] px-2.5 text-xs font-medium text-[var(--cc-ink-muted)] hover:bg-[var(--cc-surface-warm)]"
+                >
+                  Sign in
+                </Link>
+              )}
             </div>
           </div>
         </div>

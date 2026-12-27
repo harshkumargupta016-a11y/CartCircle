@@ -74,6 +74,7 @@ export interface CircleDetailData {
   womenSafetyOnly: boolean;
   closesAt: string;
   orderedAt: string | null;
+  deliveryLocation?: string | null;
   deliveredAt: string | null;
   autoConfirmAt: string | null;
   billImageUrl: string | null;
@@ -120,6 +121,7 @@ export interface CircleDetailData {
     qty: number;
     unitPricePaise: number;
     totalPaise: number;
+    productUrl?: string | null;
     status: string;
   }>;
   consolidatedChecklist: Array<{
@@ -128,6 +130,7 @@ export interface CircleDetailData {
     packSize: string;
     totalQty: number;
     totalPaise: number;
+    productUrl?: string | null;
     forMembers: Array<{ firstName: string; qty: number }>;
   }>;
   takeovers: Array<{
@@ -164,6 +167,17 @@ export interface CircleDetailData {
     enabled: boolean;
     rewardPaise: number;
   };
+  orderEmailLogs?: Array<{
+    id: string;
+    userId: string;
+    firstName: string;
+    email: string;
+    status: "sent" | "failed";
+    errorMessage: string | null;
+    attempts: number;
+    lastAttemptAt: string;
+    sentAt: string | null;
+  }>;
 }
 
 export interface WalletLedgerRow {

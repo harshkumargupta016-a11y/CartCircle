@@ -31,14 +31,39 @@ const LOCALITY_HUBS = [
 export default function DiscoverPage() {
   const navigate = useNavigate();
   const [hubIdx, setHubIdx] = useState(0);
+  const [myLocation, setMyLocation] = useState<{ lat: number; lng: number; locality: string } | null>(null);
   const [radiusMeters, setRadiusMeters] = useState<number>(500);
   const [womenOnly, setWomenOnly] = useState(false);
   const [circles, setCircles] = useState<DiscoverCircle[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const hub = LOCALITY_HUBS[hubIdx];
-  const effectiveRadius = hubIdx === 4 ? 10000 : radiusMeters;
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth", { cache: "no-store" })
+      .then(async (res) => {
+        if (cancelled || !res.ok) return;
+        const data = await res.json();
+        if (cancelled || !data.user) return;
+        setMyLocation({
+          lat: Number(data.user.lat),
+          lng: Number(data.user.lng),
+          locality: data.user.locality,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const hubs = myLocation
+    ? [{ label: `My location (${myLocation.locality})`, lat: myLocation.lat, lng: myLocation.lng }, ...LOCALITY_HUBS]
+    : LOCALITY_HUBS;
+  const safeHubIdx = hubIdx < hubs.length ? hubIdx : 0;
+  const hub = hubs[safeHubIdx];
+  const isWideView = hub.label.startsWith("All Indore");
+  const effectiveRadius = isWideView ? 10000 : radiusMeters;
 
   const fetchCircles = useCallback(async () => {
     try {
@@ -126,11 +151,11 @@ export default function DiscoverPage() {
               </label>
               <select
                 id="locality-hub"
-                value={hubIdx}
+                value={safeHubIdx}
                 onChange={(e) => setHubIdx(Number(e.target.value))}
                 className="w-full min-h-11 rounded-[var(--cc-radius-md)] border border-[var(--cc-border-strong)] bg-[var(--cc-bg)] px-3 text-sm text-[var(--cc-ink)]"
               >
-                {LOCALITY_HUBS.map((h, i) => (
+                {hubs.map((h, i) => (
                   <option key={h.label} value={i}>
                     {h.label}
                   </option>
@@ -142,7 +167,7 @@ export default function DiscoverPage() {
               <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-[var(--cc-ink-muted)] mb-1.5">
                 <label htmlFor="radius-slider">Radius Filter</label>
                 <span className="tabular-nums text-[var(--cc-green)]">
-                  {hubIdx === 4 ? "City-wide" : `${radiusMeters} m`}
+                  {isWideView ? "City-wide" : `${radiusMeters} m`}
                 </span>
               </div>
               <input
@@ -151,7 +176,7 @@ export default function DiscoverPage() {
                 min={BRAND_CONFIG.minRadiusMeters}
                 max={BRAND_CONFIG.maxRadiusMeters}
                 step={50}
-                disabled={hubIdx === 4}
+                disabled={isWideView}
                 value={radiusMeters}
                 onChange={(e) => setRadiusMeters(Number(e.target.value))}
                 className="w-full accent-[var(--cc-green)] h-11 cursor-pointer"
@@ -188,7 +213,7 @@ export default function DiscoverPage() {
           <div className="lg:col-span-5">
             <LeafletDiscoverMap
               center={{ lat: hub.lat, lng: hub.lng }}
-              radiusMeters={hubIdx === 4 ? 500 : radiusMeters}
+              radiusMeters={isWideView ? 500 : radiusMeters}
               circles={circles}
               onSelectCircle={(circleId) => navigate(`/app/circles/${circleId}`)}
             />
@@ -216,7 +241,7 @@ export default function DiscoverPage() {
                   Widen your radius to 500 m, switch to another Indore locality, or start a circle and invite neighbours in your building.
                 </p>
                 <div className="pt-2 flex flex-wrap justify-center gap-3">
-                  <Button variant="outline" onClick={() => setHubIdx(4)}>
+                  <Button variant="outline" onClick={() => setHubIdx(hubs.length - 1)}>
                     Show all Indore circles
                   </Button>
                   <Link
@@ -245,7 +270,7 @@ export default function DiscoverPage() {
                                     : "neutral"
                               }
                             >
-                              {c.status.replace("_", " ")}
+                              {c.status === "READY_CHECK" ? "READY" : c.status.replace("_", " ")}
                             </Badge>
                             {c.womenSafetyOnly ? (
                               <Badge tone="mint">

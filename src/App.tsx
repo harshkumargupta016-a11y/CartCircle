@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { ToastProvider } from "@/components/ui/ToastRegion";
 import { ConsentBanner } from "@/components/ui/ConsentBanner";
 import { AssistantChatbot } from "@/components/product/AssistantChatbot";
+import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import HomePage from "@/pages/HomePage";
 import HowItWorksPage from "@/pages/HowItWorksPage";
 import SafetyPage from "@/pages/SafetyPage";
@@ -17,7 +18,7 @@ import Onboarding from "@/pages/Onboarding";
 import CircleRoomPage from "@/pages/CircleRoomPage";
 import HostDashboardPage from "@/pages/HostDashboardPage";
 import MemberDashboardPage from "@/pages/MemberDashboardPage";
-import WalletPage from "@/pages/WalletPage";
+import Wallet from "@/pages/Wallet";
 import DisputesPage from "@/pages/DisputesPage";
 import ProfilePage from "@/pages/ProfilePage";
 import AdminOpsPage from "@/pages/AdminOpsPage";
@@ -53,16 +54,79 @@ export default function App() {
             <Route path="/privacy" element={<PrivacyPage />} />
             <Route path="/terms" element={<TermsPage />} />
 
-            <Route path="/app" element={<DiscoverPage />} />
-            <Route path="/app/start" element={<StartCirclePage />} />
             <Route path="/app/onboarding" element={<Onboarding />} />
-            <Route path="/app/circles/:id" element={<CircleRoomPage />} />
-            <Route path="/app/circles/:id/host" element={<HostDashboardPage />} />
-            <Route path="/app/circles/:id/member" element={<MemberDashboardPage />} />
-            <Route path="/app/wallet" element={<WalletPage />} />
-            <Route path="/app/disputes" element={<DisputesPage />} />
-            <Route path="/app/profile" element={<ProfilePage />} />
-            <Route path="/admin" element={<AdminOpsPage />} />
+            <Route
+              path="/app"
+              element={
+                <ProtectedRoute>
+                  <DiscoverPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/app/start"
+              element={
+                <ProtectedRoute>
+                  <StartCirclePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/app/circles/:id"
+              element={
+                <ProtectedRoute>
+                  <CircleRoomPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/app/circles/:id/host"
+              element={
+                <ProtectedRoute>
+                  <HostDashboardPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/app/circles/:id/member"
+              element={
+                <ProtectedRoute>
+                  <MemberDashboardPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/app/wallet"
+              element={
+                <ProtectedRoute>
+                  <Wallet />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/app/disputes"
+              element={
+                <ProtectedRoute>
+                  <DisputesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/app/profile"
+              element={
+                <ProtectedRoute>
+                  <ProfilePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute>
+                  <AdminOpsPage />
+                </ProtectedRoute>
+              }
+            />
 
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
