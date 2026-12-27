@@ -13,7 +13,7 @@ Because Zepto, Blinkit, and Swiggy Instamart have no public cart APIs, CartCircl
 | Layer | Technology |
 | --- | --- |
 | **Frontend** | React 18, Vite 7, TypeScript, Tailwind CSS v4, React Router DOM v6 |
-| **Backend API** | Node.js, Express 4 (exported for Vercel serverless & runnable locally / on Embarko via `tsx`) |
+| **Backend API** | Node.js, Express 4 (served locally via `api/dev.ts` and in production on Embarko via `api/server.ts`) |
 | **Database** | Dual-driver adapter ([api/db.ts](file:///c:/Users/harsh/CartCircle/api/db.ts)): **PostgreSQL** (`pg`) when `DATABASE_URL` is set, auto-falling back to **SQLite** (`node:sqlite`) locally / under `DATA_DIR` |
 | **Auth** | Real 6-digit Email OTP via **Resend**, SHA-256 hashing + `crypto.timingSafeEqual`, 5-min TTL, max 5 attempts, 60s resend cooldown, signed `HttpOnly` JWT cookie (`cc_session`) |
 | **AI / Vision** | **Google Gemini** (`@google/genai`, `gemini-3.1-flash-lite` Interactions API) for the live **CartCircle Assistant Chatbot** and **Gemini Vision Bill Screenshot Verification** |
@@ -102,7 +102,7 @@ CartCircle/
 ├── api/
 │   ├── db.ts                   # Dual Postgres / SQLite adapter, schema & Indore seed data
 │   ├── dev.ts                  # Local Express dev server (port 3001, requires RESEND_API_KEY)
-│   ├── index.ts                # Express app exported for Vercel serverless (/api/*)
+│   ├── index.ts                # Shared Express app definition and API routes
 │   ├── server.ts               # Production single-process server for Embarko (serves dist/ + /api/*)
 │   ├── session.ts              # JWT cookie signing/verification & active user lookup
 │   ├── db/seed.ts              # Standalone seed runner
@@ -142,7 +142,7 @@ CartCircle/
 │   └── transactions.test.ts    # Radius, custom items, lock/order, expiry, late cancel & takeover race tests
 ├── docs/SPEC.md                # Short technical spec
 ├── embarko.json                # Embarko app config
-└── vercel.json                 # Single-URL Vercel routing (Vite + /api/index.ts)
+└── package.json                # Scripts and dependencies
 ```
 
 ---
@@ -236,11 +236,6 @@ npm start           # Serve dist/ + /api/* on PORT (used on Embarko)
 - Uses [api/server.ts](file:///c:/Users/harsh/CartCircle/api/server.ts) (`npm run build && npm start`) and [embarko.json](file:///c:/Users/harsh/CartCircle/embarko.json).
 - SQLite is stored persistently under `DATA_DIR`.
 - Remember to add `RESEND_API_KEY`, `GEMINI_API_KEY`, and `JWT_SECRET` in Embarko's **App setup** tab.
-
-### Vercel (single URL, Vite + Serverless Function)
-- Configured in [vercel.json](file:///c:/Users/harsh/CartCircle/vercel.json) with `"framework": "vite"`: `/api/(.*)` routes to `/api/index.ts` and everything else falls back to `/index.html`.
-- If a pre-existing Vercel project fails with *"No Next.js version detected"*, set **Framework Preset → Vite** in Vercel Project Settings and deploy the latest commit.
-- Set `DATABASE_URL` (Supabase/Neon) for persistent storage on Vercel.
 
 ---
 
