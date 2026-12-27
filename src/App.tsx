@@ -2,6 +2,7 @@ import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import { useEffect } from "react";
 import { ToastProvider } from "@/components/ui/ToastRegion";
 import { ConsentBanner } from "@/components/ui/ConsentBanner";
+import { AssistantChatbot } from "@/components/product/AssistantChatbot";
 import HomePage from "@/pages/HomePage";
 import HowItWorksPage from "@/pages/HowItWorksPage";
 import SafetyPage from "@/pages/SafetyPage";
@@ -12,7 +13,7 @@ import TermsPage from "@/pages/TermsPage";
 import NotFoundPage from "@/pages/NotFoundPage";
 import DiscoverPage from "@/pages/DiscoverPage";
 import StartCirclePage from "@/pages/StartCirclePage";
-import OnboardingPage from "@/pages/OnboardingPage";
+import Onboarding from "@/pages/Onboarding";
 import CircleRoomPage from "@/pages/CircleRoomPage";
 import HostDashboardPage from "@/pages/HostDashboardPage";
 import MemberDashboardPage from "@/pages/MemberDashboardPage";
@@ -54,7 +55,7 @@ export default function App() {
 
             <Route path="/app" element={<DiscoverPage />} />
             <Route path="/app/start" element={<StartCirclePage />} />
-            <Route path="/app/onboarding" element={<OnboardingPage />} />
+            <Route path="/app/onboarding" element={<Onboarding />} />
             <Route path="/app/circles/:id" element={<CircleRoomPage />} />
             <Route path="/app/circles/:id/host" element={<HostDashboardPage />} />
             <Route path="/app/circles/:id/member" element={<MemberDashboardPage />} />
@@ -66,6 +67,7 @@ export default function App() {
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </div>
+        <AssistantChatbot />
         <ConsentBanner />
       </ToastProvider>
     </BrowserRouter>

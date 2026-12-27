@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { initSchema, resetTestDb } from "@api/db/local-db";
+import { createSqliteAdapter, initSchemaOnAdapter, type DbAdapter } from "@api/db";
 import {
   addItemToCircle,
   cancelBasketItem,
@@ -16,24 +16,31 @@ import {
 } from "@api/services/circle-service";
 import { getUserWalletSummary, topupWalletSandbox } from "@api/services/wallet-service";
 
-function setupUsers(db: DatabaseSync) {
+async function setupUsers(db: DbAdapter) {
   const now = new Date().toISOString();
-  const stmt = db.prepare(
-    "INSERT INTO users (id, phone_hash, first_name, locality, lat, lng, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  await db.execute(
+    "INSERT INTO users (id, email, phone_hash, first_name, locality, lat, lng, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    ["u1", "priya@example.com", "ph_1", "Priya", "Vijay Nagar", 22.7529, 75.8941, now]
   );
-  stmt.run("u1", "ph_1", "Priya", "Vijay Nagar", 22.7529, 75.8941, now);
-  stmt.run("u2", "ph_2", "Aarav", "Vijay Nagar", 22.7534, 75.8932, now);
-  stmt.run("u3", "ph_3", "Kabir", "Vijay Nagar", 22.7524, 75.8948, now);
+  await db.execute(
+    "INSERT INTO users (id, email, phone_hash, first_name, locality, lat, lng, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    ["u2", "aarav@example.com", "ph_2", "Aarav", "Vijay Nagar", 22.7534, 75.8932, now]
+  );
+  await db.execute(
+    "INSERT INTO users (id, email, phone_hash, first_name, locality, lat, lng, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    ["u3", "kabir@example.com", "ph_3", "Kabir", "Vijay Nagar", 22.7524, 75.8948, now]
+  );
 }
 
 describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
-  let db: DatabaseSync;
+  let db: DbAdapter;
 
-  beforeEach(() => {
-    db = new DatabaseSync(":memory:");
-    initSchema(db);
-    resetTestDb(db);
-    setupUsers(db);
+  beforeEach(async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    sqlite.exec("PRAGMA foreign_keys = ON;");
+    db = createSqliteAdapter(sqlite);
+    await initSchemaOnAdapter(db);
+    await setupUsers(db);
   });
 
   it("supports idempotent sandbox top-ups without double-crediting", async () => {
@@ -50,7 +57,7 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
       idempotencyKey: "topup-key-1",
     });
 
-    const wallet = getUserWalletSummary(db, "u1");
+    const wallet = await getUserWalletSummary(db, "u1");
     expect(wallet.availablePaise).toBe(20000);
     expect(wallet.ledger.length).toBe(1);
   });
@@ -60,7 +67,7 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
     await topupWalletSandbox(db, { userId: "u2", amountPaise: 30000, upiHandle: "u2@upi", idempotencyKey: "t2" });
     await topupWalletSandbox(db, { userId: "u3", amountPaise: 30000, upiHandle: "u3@upi", idempotencyKey: "t3" });
 
-    const circle = createCircle(db, {
+    const circle = await createCircle(db, {
       hostUserId: "u1",
       title: "Evening Pool",
       locality: "Vijay Nagar",
@@ -69,25 +76,25 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
       windowMinutes: 15,
     });
 
-    addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "amul-butter-100g", qty: 1, idempotencyKey: "a1" });
-    addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "a2" });
-    addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "eggoz-6pcs", qty: 1, idempotencyKey: "a3" });
+    await addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "amul-butter-100g", qty: 1, idempotencyKey: "a1" });
+    await addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "a2" });
+    await addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "eggoz-6pcs", qty: 1, idempotencyKey: "a3" });
 
-    checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
-    checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
+    await checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
+    await checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
 
-    const ordered = placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" });
+    const ordered = await placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" });
     expect(ordered.status).toBe("ORDERED");
 
     const u2Eggs = ordered.items.find((i) => i.memberId === "u2")!;
-    const afterCancel = cancelBasketItem(db, {
+    const afterCancel = await cancelBasketItem(db, {
       circleId: circle.id,
       basketItemId: u2Eggs.id,
       userId: "u2",
       idempotencyKey: "late-cancel-u2",
     });
 
-    const u2WalletAfterCancel = getUserWalletSummary(db, "u2");
+    const u2WalletAfterCancel = await getUserWalletSummary(db, "u2");
     expect(u2WalletAfterCancel.availablePaise).toBe(24600);
     expect(u2WalletAfterCancel.lockedPaise).toBe(0);
     expect(afterCancel.takeovers).toHaveLength(1);
@@ -95,20 +102,22 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
 
     const offerId = afterCancel.takeovers[0].id;
 
-    const attempt1 = () => claimTakeoverOffer(db, { offerId, claimerUserId: "u3", idempotencyKey: "claim-u3" });
-    const attempt2 = () => claimTakeoverOffer(db, { offerId, claimerUserId: "u1", idempotencyKey: "claim-u1" });
+    await expect(
+      claimTakeoverOffer(db, { offerId, claimerUserId: "u3", idempotencyKey: "claim-u3" })
+    ).resolves.toBeDefined();
 
-    expect(attempt1).not.toThrow();
-    expect(attempt2).toThrow(/Already claimed|Another member already claimed/i);
+    await expect(
+      claimTakeoverOffer(db, { offerId, claimerUserId: "u1", idempotencyKey: "claim-u1" })
+    ).rejects.toThrow(/Already claimed|Another member already claimed/i);
 
-    const afterClaim = getCircleDetail(db, circle.id, "u1");
+    const afterClaim = await getCircleDetail(db, circle.id, "u1");
     expect(afterClaim.takeovers[0].status).toBe("claimed");
     expect(afterClaim.takeovers[0].claimedByMemberId).toBe("u3");
   });
 
   it("auto-refunds everyone when timer expires below threshold (OPEN -> EXPIRED -> REFUNDED)", async () => {
     await topupWalletSandbox(db, { userId: "u1", amountPaise: 10000, upiHandle: "u1@upi", idempotencyKey: "et1" });
-    const circle = createCircle(db, {
+    const circle = await createCircle(db, {
       hostUserId: "u1",
       title: "Missed Circle",
       locality: "Vijay Nagar",
@@ -116,14 +125,14 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
       thresholdPaise: 14900,
       windowMinutes: 10,
     });
-    addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "maggi-70g", qty: 1, idempotencyKey: "ea1" });
-    expect(getUserWalletSummary(db, "u1").lockedPaise).toBe(1500);
+    await addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "maggi-70g", qty: 1, idempotencyKey: "ea1" });
+    expect((await getUserWalletSummary(db, "u1")).lockedPaise).toBe(1500);
 
-    runSweep(db, Date.now() + 20 * 60_000);
+    await runSweep(db, Date.now() + 20 * 60_000);
 
-    const finalCircle = getCircleDetail(db, circle.id, "u1");
+    const finalCircle = await getCircleDetail(db, circle.id, "u1");
     expect(finalCircle.status).toBe("REFUNDED");
-    const wallet = getUserWalletSummary(db, "u1");
+    const wallet = await getUserWalletSummary(db, "u1");
     expect(wallet.lockedPaise).toBe(0);
     expect(wallet.availablePaise).toBe(10000);
   });
@@ -132,7 +141,7 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
     await topupWalletSandbox(db, { userId: "u1", amountPaise: 20000, upiHandle: "u1@upi", idempotencyKey: "ht1" });
     await topupWalletSandbox(db, { userId: "u2", amountPaise: 20000, upiHandle: "u2@upi", idempotencyKey: "ht2" });
 
-    const circle = createCircle(db, {
+    const circle = await createCircle(db, {
       hostUserId: "u1",
       title: "Handover Circle",
       locality: "Vijay Nagar",
@@ -141,12 +150,12 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
       windowMinutes: 10,
     });
 
-    addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "amul-butter-100g", qty: 2, idempotencyKey: "ha1" });
-    addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "ha2" });
+    await addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "amul-butter-100g", qty: 2, idempotencyKey: "ha1" });
+    await addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "ha2" });
 
-    checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
-    checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
-    placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" });
+    await checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
+    await checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
+    await placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" });
 
     await uploadBillAndMarkReceived(db, {
       circleId: circle.id,
@@ -154,11 +163,11 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
       billImageDataUrl: "data:image/png;base64,MOCKBILL",
     });
 
-    confirmHandoverMember(db, { circleId: circle.id, userId: "u1" });
-    const closed = confirmHandoverMember(db, { circleId: circle.id, userId: "u2" });
+    await confirmHandoverMember(db, { circleId: circle.id, userId: "u1" });
+    const closed = await confirmHandoverMember(db, { circleId: circle.id, userId: "u2" });
     expect(closed.status).toBe("CLOSED");
 
-    const hostWallet = getUserWalletSummary(db, "u1");
+    const hostWallet = await getUserWalletSummary(db, "u1");
     expect(hostWallet.lockedPaise).toBe(0);
     expect(hostWallet.availablePaise).toBe(26500);
   });
@@ -167,18 +176,18 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
     await topupWalletSandbox(db, { userId: "u1", amountPaise: 20000, upiHandle: "u1@upi", idempotencyKey: "dt1" });
     await topupWalletSandbox(db, { userId: "u2", amountPaise: 20000, upiHandle: "u2@upi", idempotencyKey: "dt2" });
 
-    const circle = createCircle(db, {
+    const circle = await createCircle(db, {
       hostUserId: "u1",
       title: "Dispute Circle",
       locality: "Vijay Nagar",
       platform: "zepto",
       thresholdPaise: 14900,
     });
-    addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "amul-butter-100g", qty: 2, idempotencyKey: "da1" });
-    addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "da2" });
-    checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
-    checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
-    placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" });
+    await addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "amul-butter-100g", qty: 2, idempotencyKey: "da1" });
+    await addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "da2" });
+    await checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
+    await checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
+    await placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" });
 
     const afterDeliver = await uploadBillAndMarkReceived(db, {
       circleId: circle.id,
@@ -187,15 +196,15 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
     });
 
     const u2Item = afterDeliver.items.find((i) => i.memberId === "u2")!;
-    raiseDispute(db, {
+    await raiseDispute(db, {
       circleId: circle.id,
       basketItemId: u2Item.id,
       userId: "u2",
       reason: "Bread packet arrived torn",
     });
 
-    runSweep(db, Date.now() + 3 * 3_600_000);
-    const stillConfirming = getCircleDetail(db, circle.id, "u2");
+    await runSweep(db, Date.now() + 3 * 3_600_000);
+    const stillConfirming = await getCircleDetail(db, circle.id, "u2");
     expect(stillConfirming.status).toBe("CONFIRMING");
   });
 });

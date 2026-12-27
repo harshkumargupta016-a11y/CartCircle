@@ -1,17 +1,26 @@
+import fs from "node:fs";
+import path from "node:path";
 import app from "./index";
 import { getSeededDb } from "./session";
 import { runSweep } from "./services/circle-service";
 
+const envPath = path.join(process.cwd(), ".env");
+if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
+  process.loadEnvFile(envPath);
+}
+
 const PORT = Number(process.env.API_PORT ?? 3001);
 
-getSeededDb();
+void getSeededDb().then((db) => {
+  console.log(`> CartCircle DB initialized (${db.driver})`);
+});
 
 setInterval(() => {
-  try {
-    runSweep(getSeededDb(), Date.now());
-  } catch (err) {
-    console.error("Background sweep error:", err);
-  }
+  void getSeededDb()
+    .then((db) => runSweep(db, Date.now()))
+    .catch((err) => {
+      console.error("Background sweep error:", err);
+    });
 }, 15_000);
 
 app.listen(PORT, () => {

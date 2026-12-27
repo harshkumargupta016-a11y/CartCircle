@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite";
 import {
   assertBalancedEntries,
   buildTopupPostings,
@@ -8,7 +7,7 @@ import {
   type LedgerTxType,
 } from "../../shared/ledger";
 import type { WalletLedgerRow } from "../../shared/types";
-import { runInTransaction } from "../db/local-db";
+import type { DbAdapter, DbTx } from "../db";
 import { paymentProvider } from "../providers/payments";
 
 export class InsufficientBalanceError extends Error {
@@ -28,28 +27,31 @@ function parseAccountKey(accountKey: string): { userId: string | null; accountTy
   return { userId: null, accountType: accountKey };
 }
 
-export function ensureLedgerAccount(db: DatabaseSync, accountKey: string): string {
-  const existing = db
-    .prepare("SELECT id FROM ledger_accounts WHERE id = ?")
-    .get(accountKey) as { id: string } | undefined;
+export async function ensureLedgerAccount(tx: DbTx, accountKey: string): Promise<string> {
+  const existing = await tx.queryOne<{ id: string }>(
+    "SELECT id FROM ledger_accounts WHERE id = $1",
+    [accountKey]
+  );
   if (existing) return existing.id;
 
   const { userId, accountType } = parseAccountKey(accountKey);
-  db.prepare(
-    "INSERT INTO ledger_accounts (id, user_id, account_type, currency, created_at) VALUES (?, ?, ?, 'INR', ?)"
-  ).run(accountKey, userId, accountType, new Date().toISOString());
+  await tx.execute(
+    "INSERT INTO ledger_accounts (id, user_id, account_type, currency, created_at) VALUES ($1, $2, $3, 'INR', $4)",
+    [accountKey, userId, accountType, new Date().toISOString()]
+  );
   return accountKey;
 }
 
-export function getAccountBalance(db: DatabaseSync, accountKey: string): number {
-  const row = db
-    .prepare("SELECT COALESCE(SUM(amount_paise), 0) AS bal FROM ledger_entries WHERE account_id = ?")
-    .get(accountKey) as { bal: number };
+export async function getAccountBalance(tx: DbTx, accountKey: string): Promise<number> {
+  const row = await tx.queryOne<{ bal: number | string }>(
+    "SELECT COALESCE(SUM(amount_paise), 0) AS bal FROM ledger_entries WHERE account_id = $1",
+    [accountKey]
+  );
   return Number(row?.bal ?? 0);
 }
 
-export function postLedgerEntriesTx(
-  db: DatabaseSync,
+export async function postLedgerEntriesTx(
+  tx: DbTx,
   params: {
     idempotencyKey: string;
     circleId?: string | null;
@@ -58,25 +60,26 @@ export function postLedgerEntriesTx(
     postings: LedgerPosting[];
     enforceUserNonNegative?: boolean;
   }
-): { transactionId: string; deduplicated: boolean } {
+): Promise<{ transactionId: string; deduplicated: boolean }> {
   assertBalancedEntries(params.postings);
 
-  const existing = db
-    .prepare("SELECT id FROM ledger_transactions WHERE idempotency_key = ?")
-    .get(params.idempotencyKey) as { id: string } | undefined;
+  const existing = await tx.queryOne<{ id: string }>(
+    "SELECT id FROM ledger_transactions WHERE idempotency_key = $1",
+    [params.idempotencyKey]
+  );
 
   if (existing) {
     return { transactionId: existing.id, deduplicated: true };
   }
 
   for (const p of params.postings) {
-    ensureLedgerAccount(db, p.accountKey);
+    await ensureLedgerAccount(tx, p.accountKey);
     if (
       (params.enforceUserNonNegative ?? true) &&
       p.accountKey.startsWith("user:") &&
       p.amountPaise < 0
     ) {
-      const current = getAccountBalance(db, p.accountKey);
+      const current = await getAccountBalance(tx, p.accountKey);
       if (current + p.amountPaise < 0) {
         throw new InsufficientBalanceError(-p.amountPaise, current);
       }
@@ -85,23 +88,24 @@ export function postLedgerEntriesTx(
 
   const nowIso = new Date().toISOString();
   const txId = `ltx_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  db.prepare(
-    "INSERT INTO ledger_transactions (id, idempotency_key, circle_id, tx_type, note, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-  ).run(txId, params.idempotencyKey, params.circleId ?? null, params.txType, params.note, nowIso);
-
-  const insertEntry = db.prepare(
-    "INSERT INTO ledger_entries (id, transaction_id, account_id, amount_paise, created_at) VALUES (?, ?, ?, ?, ?)"
+  await tx.execute(
+    "INSERT INTO ledger_transactions (id, idempotency_key, circle_id, tx_type, note, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
+    [txId, params.idempotencyKey, params.circleId ?? null, params.txType, params.note, nowIso]
   );
 
-  params.postings.forEach((p, index) => {
-    insertEntry.run(`${txId}_${index}`, txId, p.accountKey, p.amountPaise, nowIso);
-  });
+  for (let index = 0; index < params.postings.length; index++) {
+    const p = params.postings[index];
+    await tx.execute(
+      "INSERT INTO ledger_entries (id, transaction_id, account_id, amount_paise, created_at) VALUES ($1, $2, $3, $4, $5)",
+      [`${txId}_${index}`, txId, p.accountKey, p.amountPaise, nowIso]
+    );
+  }
 
   return { transactionId: txId, deduplicated: false };
 }
 
 export async function topupWalletSandbox(
-  db: DatabaseSync,
+  db: DbAdapter,
   params: {
     userId: string;
     amountPaise: number;
@@ -110,8 +114,8 @@ export async function topupWalletSandbox(
   }
 ) {
   const intent = await paymentProvider.createUpiTopupIntent(params);
-  const result = runInTransaction(db, () =>
-    postLedgerEntriesTx(db, {
+  const result = await db.transaction(async (tx) =>
+    postLedgerEntriesTx(tx, {
       idempotencyKey: params.idempotencyKey,
       txType: "topup",
       note: `Sandbox UPI top-up (${intent.upiHandle})`,
@@ -123,34 +127,33 @@ export async function topupWalletSandbox(
   return {
     ...result,
     intent,
-    wallet: getUserWalletSummary(db, params.userId),
+    wallet: await getUserWalletSummary(db, params.userId),
   };
 }
 
-export function getUserWalletSummary(db: DatabaseSync, userId: string) {
-  const availablePaise = getAccountBalance(db, userAvailableAccount(userId));
-  const lockedPaise = getAccountBalance(db, userLockedAccount(userId));
+export async function getUserWalletSummary(db: DbAdapter, userId: string) {
+  const availablePaise = await getAccountBalance(db, userAvailableAccount(userId));
+  const lockedPaise = await getAccountBalance(db, userLockedAccount(userId));
 
-  const rows = db
-    .prepare(
-      `SELECT
-        le.id AS entryId,
-        lt.id AS transactionId,
-        lt.idempotency_key AS idempotencyKey,
-        lt.tx_type AS txType,
-        lt.note AS note,
-        la.account_type AS accountType,
-        le.amount_paise AS amountPaise,
-        lt.circle_id AS circleId,
-        lt.created_at AS createdAt
-      FROM ledger_entries le
-      JOIN ledger_transactions lt ON lt.id = le.transaction_id
-      JOIN ledger_accounts la ON la.id = le.account_id
-      WHERE la.user_id = ?
-      ORDER BY lt.created_at DESC, le.id ASC
-      LIMIT 100`
-    )
-    .all(userId) as unknown as WalletLedgerRow[];
+  const rows = await db.query<WalletLedgerRow>(
+    `SELECT
+      le.id AS "entryId",
+      lt.id AS "transactionId",
+      lt.idempotency_key AS "idempotencyKey",
+      lt.tx_type AS "txType",
+      lt.note AS note,
+      la.account_type AS "accountType",
+      le.amount_paise AS "amountPaise",
+      lt.circle_id AS "circleId",
+      lt.created_at AS "createdAt"
+    FROM ledger_entries le
+    JOIN ledger_transactions lt ON lt.id = le.transaction_id
+    JOIN ledger_accounts la ON la.id = le.account_id
+    WHERE la.user_id = $1
+    ORDER BY lt.created_at DESC, le.id ASC
+    LIMIT 100`,
+    [userId]
+  );
 
   return {
     availablePaise,

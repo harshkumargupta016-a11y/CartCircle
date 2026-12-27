@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { CheckCircle2, Phone, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Mail, RefreshCw, ShieldCheck } from "lucide-react";
 import { BRAND_CONFIG } from "@shared/brand";
 import { AppShell } from "@/components/app/AppShell";
 import { Button } from "@/components/ui/Button";
@@ -8,45 +8,64 @@ import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/ToastRegion";
 
-export default function OnboardingPage() {
+export default function Onboarding() {
   const navigate = useNavigate();
   const { notify } = useToast();
 
-  const [step, setStep] = useState<"phone" | "otp">("phone");
-  const [phone, setPhone] = useState("+91 98260 11223");
-  const [challengeId, setChallengeId] = useState("");
-  const [otpHint, setOtpHint] = useState("4242");
+  const [step, setStep] = useState<"email" | "otp">("email");
+  const [email, setEmail] = useState("");
+  const [mockMode, setMockMode] = useState(true);
+  const [otpHint, setOtpHint] = useState<string | undefined>("4242");
   const [otp, setOtp] = useState("");
   const [firstName, setFirstName] = useState("");
   const [locality, setLocality] = useState("Vijay Nagar");
   const [womenSafetyOnly, setWomenSafetyOnly] = useState(false);
   const [dpdpConsent, setDpdpConsent] = useState(false);
+  const [cooldownSec, setCooldownSec] = useState(0);
   const [busy, setBusy] = useState(false);
 
-  const requestOtp = async (e: FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (cooldownSec <= 0) return;
+    const id = setInterval(() => {
+      setCooldownSec((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [cooldownSec]);
+
+  const sendOtp = async () => {
     setBusy(true);
     try {
-      const res = await fetch("/api/auth", {
+      const res = await fetch("/api/auth/send-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "request_otp", phone }),
+        body: JSON.stringify({ email }),
       });
       const data = await res.json();
       if (!res.ok) {
-        notify(data.error ?? "Could not send OTP", "error");
+        notify(data.error ?? "Could not send verification code", "error");
         return;
       }
-      setChallengeId(data.challengeId);
-      setOtpHint(data.demoOtpHint ?? "4242");
+      setMockMode(Boolean(data.mockMode));
+      setOtpHint(data.demoOtpHint);
       setStep("otp");
-      notify(`Sandbox OTP sent to ${data.maskedPhone} (demo code: ${data.demoOtpHint})`, "info");
+      setCooldownSec(30);
+      notify(
+        data.mockMode
+          ? `Sandbox email OTP ready for ${data.email} (demo code: ${data.demoOtpHint ?? "4242"})`
+          : `6-digit verification code sent to ${data.email}`,
+        "info"
+      );
     } finally {
       setBusy(false);
     }
   };
 
-  const verifyOtp = async (e: FormEvent) => {
+  const handleSendSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void sendOtp();
+  };
+
+  const handleVerifySubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!dpdpConsent) {
       notify("Please accept the DPDP Act 2023 consent notice to continue.", "error");
@@ -54,12 +73,11 @@ export default function OnboardingPage() {
     }
     setBusy(true);
     try {
-      const res = await fetch("/api/auth", {
+      const res = await fetch("/api/auth/verify-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "verify_otp",
-          challengeId,
+          email,
           otp,
           firstName,
           locality,
@@ -72,7 +90,10 @@ export default function OnboardingPage() {
         notify(data.error ?? "OTP verification failed", "error");
         return;
       }
-      notify(`Welcome ${firstName}! Your first-name profile is ready with Rs 250 sandbox balance.`, "success");
+      notify(
+        `Welcome ${data.firstName ?? firstName}! Signed in with HttpOnly session cookie.`,
+        "success"
+      );
       navigate("/app");
     } finally {
       setBusy(false);
@@ -84,51 +105,85 @@ export default function OnboardingPage() {
       <div className="mx-auto max-w-lg space-y-6">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-[var(--cc-green)]">
-            Mock Phone OTP Provider (MSG91 / Firebase Auth ready)
+            Email OTP Verification
           </p>
           <h1 className="mt-1 text-3xl font-semibold text-[var(--cc-ink)]">
-            First-name-only onboarding
+            Sign in or create your neighbour profile
           </h1>
           <p className="mt-1.5 text-sm text-[var(--cc-ink-muted)]">
-            Neighbours only see your first name and trust badges—never your phone number or flat number.
+            Neighbours only see your first name and trust badges—never your email or flat number.
           </p>
         </div>
 
         <Card className="p-6">
-          {step === "phone" ? (
-            <form onSubmit={requestOtp} className="space-y-4">
+          {step === "email" ? (
+            <form onSubmit={handleSendSubmit} className="space-y-4">
               <div>
-                <label htmlFor="otp-phone" className="block text-sm font-semibold text-[var(--cc-ink)]">
-                  Mobile number (India)
+                <label htmlFor="otp-email" className="block text-sm font-semibold text-[var(--cc-ink)]">
+                  Email address
                 </label>
-                <p id="otp-phone-hint" className="text-xs text-[var(--cc-ink-muted)] mt-0.5">
-                  Stored only as a one-way cryptographic hash for anti-spam &amp; strike enforcement.
+                <p id="otp-email-hint" className="text-xs text-[var(--cc-ink-muted)] mt-0.5">
+                  We send a 6-digit code on your email.
                 </p>
                 <input
-                  id="otp-phone"
-                  name="phone"
-                  type="tel"
-                  autoComplete="tel"
+                  id="otp-email"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
                   required
-                  aria-describedby="otp-phone-hint"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="priya.sharma@example.com"
+                  aria-describedby="otp-email-hint"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                   className="mt-2 w-full min-h-12 rounded-[var(--cc-radius-md)] border border-[var(--cc-border-strong)] bg-[var(--cc-bg)] px-3.5 text-[var(--cc-ink)]"
                 />
               </div>
               <Button type="submit" variant="primary" size="lg" fullWidth disabled={busy}>
-                <Icon icon={Phone} size={18} />
-                <span>{busy ? "Sending OTP..." : "Send verification OTP"}</span>
+                <Icon icon={Mail} size={18} />
+                <span>{busy ? "Sending code..." : "Send verification OTP"}</span>
               </Button>
             </form>
           ) : (
-            <form onSubmit={verifyOtp} className="space-y-4">
+            <form onSubmit={handleVerifySubmit} className="space-y-4">
+              <div className="flex items-center justify-between gap-2 rounded-[var(--cc-radius-md)] bg-[var(--cc-surface-mint)] px-3.5 py-2.5 text-xs">
+                <span className="text-[var(--cc-ink)]">
+                  Code for <strong>{email}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStep("email")}
+                  className="underline font-semibold text-[var(--cc-green)] cursor-pointer"
+                >
+                  Change email
+                </button>
+              </div>
+
               <div>
-                <label htmlFor="otp-code" className="block text-sm font-semibold text-[var(--cc-ink)]">
-                  4-digit OTP
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="otp-code" className="block text-sm font-semibold text-[var(--cc-ink)]">
+                    Verification OTP
+                  </label>
+                  <button
+                    type="button"
+                    disabled={cooldownSec > 0 || busy}
+                    onClick={() => void sendOtp()}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--cc-green)] disabled:text-[var(--cc-ink-subtle)] disabled:cursor-not-allowed cursor-pointer py-1"
+                  >
+                    <Icon icon={RefreshCw} size={13} />
+                    <span>
+                      {cooldownSec > 0 ? `Resend in ${cooldownSec}s` : "Resend OTP"}
+                    </span>
+                  </button>
+                </div>
                 <p id="otp-code-hint" className="text-xs text-[var(--cc-ink-muted)] mt-0.5">
-                  Sandbox demo code: <strong className="text-[var(--cc-green)] tabular-nums">{otpHint}</strong>
+                  {mockMode && otpHint ? (
+                    <>
+                      Sandbox mock mode active — enter{" "}
+                      <strong className="text-[var(--cc-green)] tabular-nums">{otpHint}</strong>
+                    </>
+                  ) : (
+                    "Enter the 6-digit OTP sent to your inbox (valid 5 minutes, max 5 attempts)."
+                  )}
                 </p>
                 <input
                   id="otp-code"
@@ -148,7 +203,7 @@ export default function OnboardingPage() {
 
               <div>
                 <label htmlFor="first-name" className="block text-sm font-semibold text-[var(--cc-ink)]">
-                  First name only
+                  First name (for new accounts)
                 </label>
                 <input
                   id="first-name"
@@ -209,14 +264,14 @@ export default function OnboardingPage() {
                     className="mt-0.5 h-5 w-5 accent-[var(--cc-green)]"
                   />
                   <span>
-                    <strong>DPDP Act 2023 Consent:</strong> I agree to {BRAND_CONFIG.name} processing my hashed phone number, first name, and approximate radius coordinates solely to coordinate neighbourhood basket pools. I can export or delete my account anytime in Profile.
+                    <strong>DPDP Act 2023 Consent:</strong> I agree to {BRAND_CONFIG.name} processing my email hash, first name, and approximate radius coordinates solely to coordinate neighbourhood basket pools.
                   </span>
                 </label>
               </div>
 
               <Button type="submit" variant="primary" size="lg" fullWidth disabled={busy}>
                 <Icon icon={CheckCircle2} size={18} />
-                <span>{busy ? "Verifying..." : "Verify & enter CartCircle"}</span>
+                <span>{busy ? "Verifying..." : "Verify OTP & enter CartCircle"}</span>
               </Button>
             </form>
           )}
