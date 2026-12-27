@@ -7,10 +7,10 @@ import { computeProportionalFeeSplit } from "@shared/fee-split";
 import { isItemRestricted } from "@shared/catalog";
 
 describe("Pure Domain Logic", () => {
-  it("enforces 80% ready check before READY_CHECK -> ORDERED", () => {
+  it("allows ORDERED only from LOCKED (zero check-ins OK) and rejects READY_CHECK -> ORDERED", () => {
     const base = {
       totalMembers: 5,
-      checkedInMembers: 3,
+      checkedInMembers: 0,
       confirmedMembers: 0,
       openDisputesCount: 0,
       totalBasketPaise: 16000,
@@ -23,9 +23,11 @@ describe("Pure Domain Logic", () => {
       InvalidStateTransitionError
     );
 
+    expect(() => assertCircleTransition("LOCKED", "ORDERED", base)).not.toThrow();
+
     expect(() =>
-      assertCircleTransition("READY_CHECK", "ORDERED", { ...base, checkedInMembers: 4 })
-    ).not.toThrow();
+      assertCircleTransition("LOCKED", "ORDERED", { ...base, totalBasketPaise: 10000 })
+    ).toThrow(InvalidStateTransitionError);
   });
 
   it("enforces 80% handover confirmation or 2h auto-confirm with 0 open disputes", () => {

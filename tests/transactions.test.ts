@@ -85,11 +85,12 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
     await addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "a2" });
     await addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "eggoz-6pcs", qty: 1, idempotencyKey: "a3" });
 
-    await checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
-    await checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
-
+    await lockCartHost(db, { circleId: circle.id, hostUserId: "u1" });
     const ordered = await placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" });
     expect(ordered.status).toBe("ORDERED");
+
+    await checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
+    await checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
 
     const u2Eggs = ordered.items.find((i) => i.memberId === "u2")!;
     const afterCancel = await cancelBasketItem(db, {
@@ -158,9 +159,10 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
     await addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "amul-butter-100g", qty: 2, idempotencyKey: "ha1" });
     await addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "ha2" });
 
+    await lockCartHost(db, { circleId: circle.id, hostUserId: "u1" });
+    await placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" });
     await checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
     await checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
-    await placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" });
 
     await uploadBillAndMarkReceived(db, {
       circleId: circle.id,
@@ -190,8 +192,7 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
     });
     await addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "amul-butter-100g", qty: 2, idempotencyKey: "da1" });
     await addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "da2" });
-    await checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
-    await checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
+    await lockCartHost(db, { circleId: circle.id, hostUserId: "u1" });
     await placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" });
 
     const afterDeliver = await uploadBillAndMarkReceived(db, {
@@ -434,5 +435,72 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
     });
     const cancelled = await cancelCircleHost(db, { circleId: c2.id, hostUserId: "u1" });
     expect(cancelled.status).toBe("REFUNDED");
+  });
+
+  it("enforces order-before-checkin flow: rejects order from READY_CHECK, allows order from LOCKED with 0 check-ins, rejects check-in while OPEN/READY_CHECK, allows check-in after ORDERED", async () => {
+    await topupWalletSandbox(db, { userId: "u1", amountPaise: 30000, upiHandle: "u1@upi", idempotencyKey: "obc1" });
+    await topupWalletSandbox(db, { userId: "u2", amountPaise: 30000, upiHandle: "u2@upi", idempotencyKey: "obc2" });
+
+    const circle = await createCircle(db, {
+      hostUserId: "u1",
+      title: "Order Before Check-In",
+      locality: "Vijay Nagar",
+      platform: "zepto",
+      thresholdPaise: 10000,
+    });
+
+    await addItemToCircle(db, {
+      circleId: circle.id,
+      userId: "u1",
+      catalogItemId: "amul-butter-100g",
+      qty: 1,
+      idempotencyKey: "obc-a1",
+    });
+
+    // Check-in rejected while OPEN
+    await expect(
+      checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" })
+    ).rejects.toThrow(/after the host locks/i);
+
+    // Cross threshold -> READY_CHECK
+    const ready = await addItemToCircle(db, {
+      circleId: circle.id,
+      userId: "u2",
+      catalogItemId: "britannia-brown-bread",
+      qty: 1,
+      idempotencyKey: "obc-a2",
+    });
+    expect(ready.status).toBe("READY_CHECK");
+
+    // Check-in still rejected while READY_CHECK
+    await expect(
+      checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" })
+    ).rejects.toThrow(/after the host locks/i);
+
+    // Order rejected directly from READY_CHECK
+    await expect(
+      placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" })
+    ).rejects.toThrow();
+
+    // Lock cart -> ORDERED succeeds with zero check-ins
+    const locked = await lockCartHost(db, { circleId: circle.id, hostUserId: "u1" });
+    expect(locked.status).toBe("LOCKED");
+    expect(locked.readyCheck.checkedInCount).toBe(0);
+
+    const ordered = await placeOrderHost(db, {
+      circleId: circle.id,
+      hostUserId: "u1",
+      deliveryLocation: "Scheme 54 Gate No. 1",
+    });
+    expect(ordered.status).toBe("ORDERED");
+    expect(ordered.readyCheck.checkedInCount).toBe(0);
+
+    // Member checks in AFTER ORDERED
+    const afterCheckIn = await checkInReady(db, {
+      circleId: circle.id,
+      userId: "u2",
+      method: "manual",
+    });
+    expect(afterCheckIn.readyCheck.checkedInCount).toBe(1);
   });
 });

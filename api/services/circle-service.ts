@@ -1048,8 +1048,15 @@ export async function checkInReady(
       input.circleId,
     ]);
     if (!circle) throw new DomainRuleError("Circle not found.", 404);
-    if (circle.status !== "READY_CHECK" && circle.status !== "OPEN") {
-      throw new DomainRuleError("Ready check is closed for this circle.");
+    if (
+      circle.status !== "LOCKED" &&
+      circle.status !== "ORDERED" &&
+      circle.status !== "DELIVERED" &&
+      circle.status !== "CONFIRMING"
+    ) {
+      throw new DomainRuleError(
+        "Check-in opens after the host locks the cart and places the order."
+      );
     }
 
     const member = await tx.queryOne<MemberRow>(
@@ -1329,15 +1336,16 @@ async function sendSingleMemberOrderEmail(
         from: fromEmail,
         to: member.email,
         subject: `Order placed on ${platformLabel} — ${circle.title}`,
-        text: `Hi ${member.firstName},\n\nThe host has placed your ${platformLabel} circle order.\nDelivery location: ${deliveryText}\nGoogle Maps: ${mapsUrl}\n\nYour items:\n${itemsText}\n`,
+        text: `Hi ${member.firstName},\n\nThe host has placed your ${platformLabel} circle order.\nPlease head to the pickup point now and check in when you reach it.\n\nDelivery location: ${deliveryText}\nGoogle Maps: ${mapsUrl}\n\nYour items:\n${itemsText}\n\nNote: The host waits 10 minutes at the pickup point, then keeps unclaimed items for later collection. The member still pays.\n`,
         html: `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a2420; max-width: 520px;">
             <h2 style="color: #0B3D2E; margin-bottom: 6px;">Order placed on ${platformLabel}</h2>
-            <p style="margin: 0 0 12px;">Hi ${member.firstName}, the host has placed the order for <strong>${circle.title}</strong>.</p>
+            <p style="margin: 0 0 12px;">Hi ${member.firstName}, the host has placed the order for <strong>${circle.title}</strong>. Please head to the pickup point now and check in when you reach it.</p>
             <p style="margin: 0 0 6px;"><strong>Delivery location:</strong> ${deliveryText}</p>
             <p style="margin: 0 0 16px;"><a href="${mapsUrl}" style="color: #0B3D2E; font-weight: 600;">Open delivery spot in Google Maps</a></p>
             <p style="margin: 0 0 6px;"><strong>Your items:</strong></p>
-            <ul style="margin: 0; padding-left: 18px;">${itemsHtml}</ul>
+            <ul style="margin: 0 0 14px; padding-left: 18px;">${itemsHtml}</ul>
+            <p style="margin: 0; font-size: 12px; color: #52615b;">The host waits 10 minutes at the pickup point, then keeps unclaimed items for later collection. The member still pays.</p>
           </div>
         `,
       });
@@ -1457,11 +1465,11 @@ export async function placeOrderHost(
     const res = await tx.execute(
       `UPDATE circles
        SET status = 'ORDERED', ordered_at = $1, delivery_location = $2
-       WHERE id = $3 AND status IN ('LOCKED', 'READY_CHECK')`,
+       WHERE id = $3 AND status = 'LOCKED'`,
       [new Date().toISOString(), deliveryLoc, circle.id]
     );
     if (res.changes !== 1) {
-      throw new DomainRuleError("Order has already been placed for this circle.", 409);
+      throw new DomainRuleError("Order can only be placed once from a LOCKED circle.", 409);
     }
 
     return { ...circle, status: "ORDERED" as CircleStatus, delivery_location: deliveryLoc };

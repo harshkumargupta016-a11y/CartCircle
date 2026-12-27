@@ -8,9 +8,10 @@ import { BRAND_CONFIG } from "@shared/brand";
 
 const STATES = [
   { state: "OPEN", desc: "Neighbours within 100–500 m add items and lock exact rupee commitments." },
-  { state: "READY_CHECK", desc: "Threshold met! Members walk toward the fair pickup point and check in (geofence or manual)." },
-  { state: "ORDERED", desc: "Unlocks ONLY at >=80% check-in. Host copies the consolidated checklist into the store app." },
-  { state: "DELIVERED -> CONFIRMING", desc: "Host uploads the bill screenshot (stubbed OCR check) and marks received. 2-hour handover window starts." },
+  { state: "READY", desc: "Threshold met! Host can lock the cart immediately—no waiting for members to gather." },
+  { state: "LOCKED", desc: "Basket is frozen so members cannot edit items. Host copies the consolidated checklist into the store app." },
+  { state: "ORDERED", desc: "Host enters the delivery spot and places the order. Every member gets an email to head to the fair pickup point and check in on arrival. The host waits 10 minutes at the pickup point, then keeps unclaimed items for later collection. The member still pays." },
+  { state: "DELIVERED -> CONFIRMING", desc: "Host uploads the bill screenshot (Gemini Vision check) and marks received. 2-hour handover window starts." },
   { state: "CLOSED", desc: "80% confirm handover (or 2h elapses with 0 disputes). Host receives funds + optional reward credit." },
 ];
 

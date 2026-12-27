@@ -23,7 +23,7 @@ const FAQS = [
   },
   {
     q: "How does money stay safe until handover?",
-    a: "Every rupee movement uses a balanced double-entry ledger with idempotency keys. The host's 'Place order' button unlocks only after 80% of members check in near the pickup spot, and funds release to the host only after 80% confirm handover (or after 2 hours with zero open disputes). Production launches require a licensed payment aggregator's escrow and RBI PPI legal review.",
+    a: "Every rupee movement uses a balanced double-entry ledger with idempotency keys. Once the threshold is met, the host locks the cart and places the order—members are emailed immediately to walk to the pickup spot and check in on arrival. The host waits 10 minutes at the pickup point, then keeps unclaimed items for later collection. The member still pays. Funds release to the host only after 80% confirm handover (or after 2 hours with zero open disputes). Production launches require a licensed payment aggregator's escrow and RBI PPI legal review.",
   },
 ];
 

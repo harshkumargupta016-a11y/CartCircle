@@ -12,7 +12,7 @@ interface ChatMsg {
 const STARTER_PROMPTS = [
   "How does late cancel & Up for grabs work?",
   "Which live circles are open right now?",
-  "Why 80% ready check before ordering?",
+  "When do I check in at the pickup point?",
 ];
 
 export function AssistantChatbot() {

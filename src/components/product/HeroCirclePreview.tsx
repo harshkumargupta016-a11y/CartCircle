@@ -125,7 +125,7 @@ export function HeroCirclePreview() {
       <div className="mt-4 flex items-center justify-between gap-2 pt-3 border-t border-[var(--cc-border)]">
         <span className="inline-flex items-center gap-1 text-xs text-[var(--cc-ink-muted)]">
           <Icon icon={ShieldCheck} size={14} className="text-[var(--cc-green)]" />
-          80% check-in unlocks order
+          Lock &amp; order, check in on arrival
         </span>
         <Link
           to="/app/circles/cir_vijay_zepto"

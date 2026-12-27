@@ -18,8 +18,8 @@ Short specification for the CartCircle single-repo Vite (React 18) + Express + S
 - `/app` — Discover (OpenStreetMap/Leaflet + 100–500 m radius slider + live polling)
 - `/app/start` — Start a circle (platform, threshold, window, radius, women-safety mode)
 - `/app/circles/:id` — Circle room (live basket via 2.5s polling, Smart Gap Filler, catalog picker with restricted blocks, fair pickup diagram, chat, Up for Grabs)
-- `/app/circles/:id/member` — Member dashboard (locked share, rupee savings, GPS/manual check-in, cancel rules, handover confirmation)
-- `/app/circles/:id/host` — Host dashboard (consolidated checklist, copy list, 80% ready meter, bill upload + OCR stub, Order received)
+- `/app/circles/:id/member` — Member dashboard (locked share, rupee savings, GPS/manual arrival check-in after lock/order, cancel rules, handover confirmation)
+- `/app/circles/:id/host` — Host dashboard (consolidated checklist, copy list, open store link, lock cart & buy, delivery location & order email log, who-has-arrived tracker, bill upload + Gemini Vision check, Order received)
 - `/app/wallet` — Stripe Test Mode top-up (+ sandbox fallback), available vs locked balance, double-entry ledger table
 - `/app/disputes` — Item-level disputes with photo evidence
 - `/app/profile` — Trust score, badges, women-safety toggle, DPDP export/delete
@@ -51,8 +51,8 @@ Uses PostgreSQL when `DATABASE_URL` is set; auto-falls back to SQLite (`.cartcir
 - `POST /api/circles/:id/items` — validate non-restricted item, lock wallet, recompute pickup point
 - `POST /api/circles/:id/cancel` — pre-order free unlock vs post-order real-cost + 5-min Up for Grabs
 - `POST /api/circles/:id/takeover` — atomic claim (`WHERE id = $2 AND status = 'open'`)
-- `POST /api/circles/:id/checkin` — GPS (80 m) or manual fallback check-in
-- `POST /api/circles/:id/order` — host order unlock (requires >=80% check-in)
+- `POST /api/circles/:id/checkin` — GPS (80 m) or manual fallback arrival check-in (allowed in `LOCKED`, `ORDERED`, `DELIVERED`, `CONFIRMING`)
+- `POST /api/circles/:id/order` — host places order from `LOCKED` only (no check-in gate); emails every member separately
 - `POST /api/circles/:id/deliver` — bill upload + stubbed OCR check -> start 2h confirmation window
 - `POST /api/circles/:id/confirm` — member confirmation (>=80% or 2h elapsed with 0 open disputes settles ledger)
 - `POST /api/circles/:id/messages` — rate-limited circle chat
@@ -73,9 +73,9 @@ OPEN -> READY -> LOCKED -> ORDERED -> DELIVERED -> CLOSED
 ```
 
 - `OPEN` — members add items and lock wallet share while timer runs.
-- `READY` — free-delivery threshold met; members check in near the fair pickup point (`>=80%` required).
-- `LOCKED` — basket frozen and check-in threshold satisfied for the host to place the order.
-- `ORDERED` — host has placed the order; late cancels deduct real item cost and list as Up for Grabs (5 min).
+- `READY` — free-delivery threshold met; host can lock the cart and proceed to order.
+- `LOCKED` — basket frozen for the host to copy the checklist, open the store app, and place the order.
+- `ORDERED` — host has placed the order and emailed members to head to the pickup point and check in on arrival; late cancels deduct real item cost and list as Up for Grabs (5 min).
 - `DELIVERED` — host uploaded the bill screenshot and marked order received; 2-hour handover confirmation window active.
 - `CLOSED` — `>=80%` confirmed (or 2h elapsed with 0 open disputes); ledger settled to host.
 - `EXPIRED` — timer ended before reaching threshold; all locked funds auto-refunded.

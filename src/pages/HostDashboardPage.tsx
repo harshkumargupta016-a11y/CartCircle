@@ -426,21 +426,21 @@ export default function HostDashboardPage() {
               <Card className="p-5 space-y-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-semibold text-[var(--cc-ink)]">
-                    1. 80% Ready Check Meter
+                    1. Who Has Arrived
                   </h2>
-                  <Badge tone={circle.readyCheck.satisfied ? "mint" : "amber"}>
-                    {readyPct}% at spot
+                  <Badge tone={circle.readyCheck.checkedInCount > 0 ? "mint" : "neutral"}>
+                    {readyPct}% arrived
                   </Badge>
                 </div>
 
                 <p className="text-sm text-[var(--cc-ink-muted)] tabular-nums">
-                  {circle.readyCheck.checkedInCount} of {circle.readyCheck.totalMembers} neighbours checked in near{" "}
-                  <strong>{circle.pickupLandmark}</strong>.
+                  {circle.readyCheck.checkedInCount} of {circle.readyCheck.totalMembers} neighbours arrived near{" "}
+                  <strong>{circle.pickupLandmark}</strong>. Arrival check-in is informational and does not block ordering.
                 </p>
 
                 <div
                   role="progressbar"
-                  aria-label="Member ready-check ratio"
+                  aria-label="Member arrival tracker"
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={readyPct}
@@ -448,7 +448,9 @@ export default function HostDashboardPage() {
                 >
                   <div
                     className={`h-full cc-progress-fill ${
-                      circle.readyCheck.satisfied ? "bg-[var(--cc-success)]" : "bg-[var(--cc-amber)]"
+                      circle.readyCheck.checkedInCount >= circle.readyCheck.totalMembers && circle.readyCheck.totalMembers > 0
+                        ? "bg-[var(--cc-success)]"
+                        : "bg-[var(--cc-amber)]"
                     }`}
                     style={{ width: `${readyPct}%` }}
                   />

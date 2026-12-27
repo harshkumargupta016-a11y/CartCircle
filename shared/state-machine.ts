@@ -27,7 +27,7 @@ export interface TransitionContext {
 
 const ALLOWED_TRANSITIONS: Record<CircleStatus, CircleStatus[]> = {
   OPEN: ["READY_CHECK", "EXPIRED", "CANCELLED"],
-  READY_CHECK: ["OPEN", "LOCKED", "ORDERED", "EXPIRED", "CANCELLED"],
+  READY_CHECK: ["OPEN", "LOCKED", "EXPIRED", "CANCELLED"],
   LOCKED: ["READY_CHECK", "ORDERED", "EXPIRED", "CANCELLED"],
   ORDERED: ["DELIVERED", "CANCELLED"],
   DELIVERED: ["CONFIRMING"],
@@ -98,19 +98,12 @@ export function assertCircleTransition(
     }
   }
 
-  if ((from === "READY_CHECK" || from === "LOCKED") && to === "ORDERED") {
+  if (from === "LOCKED" && to === "ORDERED") {
     if (ctx.totalBasketPaise < ctx.thresholdPaise) {
       throw new InvalidStateTransitionError(
         from,
         to,
         "Basket total dropped below threshold before placing order."
-      );
-    }
-    if (from === "READY_CHECK" && !isReadyCheckSatisfied(ctx.checkedInMembers, ctx.totalMembers)) {
-      throw new InvalidStateTransitionError(
-        from,
-        to,
-        `At least ${Math.round(BRAND_CONFIG.readyCheckThresholdRatio * 100)}% of members must check in near the pickup point.`
       );
     }
   }

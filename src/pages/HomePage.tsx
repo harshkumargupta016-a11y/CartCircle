@@ -34,15 +34,15 @@ const STEPS = [
   },
   {
     num: "03",
-    title: "80% ready check at the gate",
-    body: "Once the basket crosses Rs 149, neighbours walk to the fair pickup point and check in (geofence or indoor manual fallback).",
-    icon: Users,
+    title: "Host locks cart & places order",
+    body: "Once the basket crosses the threshold, the host locks the cart, copies the checklist into Zepto/Blinkit/Instamart, and places one pooled order.",
+    icon: ClipboardList,
   },
   {
     num: "04",
-    title: "Host places one pooled order",
-    body: "The volunteer host copies the consolidated checklist into Zepto/Blinkit/Instamart, places the order, and uploads the bill.",
-    icon: ClipboardList,
+    title: "Email alert & check in on arrival",
+    body: "Members get an email with the delivery spot and Google Maps link, head to the fair pickup point, and check in (GPS or indoor fallback).",
+    icon: Users,
   },
   {
     num: "05",
@@ -96,8 +96,8 @@ export default function HomePage() {
                   <p className="text-xs text-[var(--cc-ink-muted)]">Saved per small order</p>
                 </div>
                 <div>
-                  <p className="font-semibold text-[var(--cc-ink)] tabular-nums">80% check-in</p>
-                  <p className="text-xs text-[var(--cc-ink-muted)]">Before host orders</p>
+                  <p className="font-semibold text-[var(--cc-ink)] tabular-nums">Lock &amp; order</p>
+                  <p className="text-xs text-[var(--cc-ink-muted)]">Check in after email</p>
                 </div>
                 <div>
                   <p className="font-semibold text-[var(--cc-ink)] tabular-nums">100% escrow</p>

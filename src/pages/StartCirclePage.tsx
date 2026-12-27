@@ -89,7 +89,7 @@ export default function StartCirclePage() {
             Start a CartCircle
           </h1>
           <p className="mt-1.5 text-sm text-[var(--cc-ink-muted)]">
-            You volunteer to place the pooled order on your quick-commerce app once 80% of members check in at the pickup spot.
+            Once the threshold is met, you lock the cart and place the pooled order on your quick-commerce app. Members get an email and head to the pickup spot to check in.
           </p>
         </div>
 

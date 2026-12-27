@@ -37,7 +37,6 @@ flowchart LR
   READY_CHECK -->|Host locks cart| LOCKED
   LOCKED -->|Host unlocks| READY_CHECK
   LOCKED -->|Host places order| ORDERED
-  READY_CHECK -->|Host places order| ORDERED
   ORDERED -->|Bill uploaded & checked| DELIVERED
   DELIVERED --> CONFIRMING
   CONFIRMING -->|">= 80% confirm or 2h timer"| CLOSED
@@ -77,8 +76,9 @@ flowchart LR
 6. **Cancellation & 5-Minute Take-Over (`/app/circles/:id/member`)**:
    - **Before ordering:** Removing an item unlocks 100% of its locked balance and drops `READY → OPEN` if the basket falls below threshold.
    - **After ordering (`ORDERED`):** A late cancel deducts **only the real cost of that item** and lists it as **Up for grabs** for 5 minutes. The first neighbour to claim it wins (atomic transaction prevents double-claiming). If unclaimed, the host keeps it and is reimbursed.
-7. **GPS Ready Check, Bill Check & Handover Settlement**:
-   - Members check in via **live browser GPS** (within `80 m` geofence) or an indoor **I'm here** fallback.
+7. **Arrival Check-In, Bill Check & Handover Settlement**:
+   - After the host locks the cart and places the order, members receive the order email, walk to the fair pickup point, and check in via **live browser GPS** (within `80 m` geofence) or an indoor **I'm here** fallback. The arrival meter is informational and never blocks ordering.
+   - *No-show policy:* The host waits 10 minutes at the pickup point, then keeps unclaimed items for later collection. The member still pays.
    - After delivery, the host uploads a receipt photo. **Gemini Vision** ([api/providers/ocr.ts](file:///c:/Users/harsh/CartCircle/api/providers/ocr.ts)) compares the bill screenshot against the consolidated basket (falling back to a clearly labelled stub only if `GEMINI_API_KEY` is unset or a non-raster SVG is attached).
    - Members tap **I got my items**; funds release to the host (plus optional feature-flagged host stewardship credit) once **≥80% confirm** or after **2 hours** with zero open disputes.
 8. **Expiry Rules**:

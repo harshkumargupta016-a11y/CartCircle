@@ -463,7 +463,7 @@ export default function CircleRoomPage() {
                     Neighbours ({circle.members.length})
                   </h2>
                   <span className="text-xs text-[var(--cc-ink-muted)] tabular-nums">
-                    Ready: {circle.readyCheck.checkedInCount}/{circle.readyCheck.totalMembers}
+                    Arrived: {circle.readyCheck.checkedInCount}/{circle.readyCheck.totalMembers}
                   </span>
                 </div>
 

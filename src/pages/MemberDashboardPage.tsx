@@ -331,10 +331,13 @@ export default function MemberDashboardPage() {
               <div className="lg:col-span-5 space-y-6">
                 <Card className="p-5 space-y-4">
                   <h2 className="text-lg font-semibold text-[var(--cc-ink)]">
-                    1. Pickup Ready Check-In
+                    1. Pickup Point Check-In
                   </h2>
                   <p className="text-xs text-[var(--cc-ink-muted)]">
-                    Fair pickup spot: <strong>{circle.pickupLandmark}</strong>. Host can place the order once 80% of members check in.
+                    Fair pickup spot: <strong>{circle.pickupLandmark}</strong>. Check in when you arrive after the host locks the cart and places the order.
+                  </p>
+                  <p className="text-[11px] text-[var(--cc-ink-subtle)] border-l-2 border-[var(--cc-amber)] pl-2.5">
+                    The host waits 10 minutes at the pickup point, then keeps unclaimed items for later collection. The member still pays.
                   </p>
 
                   {me.checkedInAt ? (
@@ -342,7 +345,10 @@ export default function MemberDashboardPage() {
                       <Icon icon={CheckCircle2} size={18} />
                       <span>Checked in ({me.checkInMethod})</span>
                     </div>
-                  ) : circle.status === "OPEN" || circle.status === "READY_CHECK" ? (
+                  ) : circle.status === "LOCKED" ||
+                    circle.status === "ORDERED" ||
+                    circle.status === "DELIVERED" ||
+                    circle.status === "CONFIRMING" ? (
                     <div className="space-y-2">
                       <Button
                         variant="primary"
@@ -365,6 +371,10 @@ export default function MemberDashboardPage() {
                         <span>I&apos;m here (indoor GPS fallback)</span>
                       </Button>
                     </div>
+                  ) : circle.status === "OPEN" || circle.status === "READY_CHECK" ? (
+                    <p className="text-xs text-[var(--cc-ink-muted)]">
+                      Check-in opens after the host locks the cart and places the order. You&apos;ll get an email with the delivery spot and Google Maps link.
+                    </p>
                   ) : (
                     <p className="text-xs text-[var(--cc-ink-muted)]">Check-in window closed.</p>
                   )}
