@@ -274,6 +274,9 @@ const PG_SCHEMA_STATEMENTS = [
     locality TEXT NOT NULL,
     role_type TEXT NOT NULL,
     notes TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    confirm_token TEXT,
+    confirmed_at TEXT,
     created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS order_email_logs (
@@ -301,6 +304,21 @@ export async function initSchemaOnAdapter(adapter: DbAdapter): Promise<void> {
   }
   try {
     await adapter.execute("ALTER TABLE circles ADD COLUMN delivery_location TEXT");
+  } catch {
+    // Column already exists
+  }
+  try {
+    await adapter.execute("ALTER TABLE waitlist_leads ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'");
+  } catch {
+    // Column already exists
+  }
+  try {
+    await adapter.execute("ALTER TABLE waitlist_leads ADD COLUMN confirm_token TEXT");
+  } catch {
+    // Column already exists
+  }
+  try {
+    await adapter.execute("ALTER TABLE waitlist_leads ADD COLUMN confirmed_at TEXT");
   } catch {
     // Column already exists
   }

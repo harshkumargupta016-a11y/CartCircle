@@ -31,7 +31,12 @@ export function WaitlistForm() {
         return;
       }
       setSubmitted(true);
-      notify("Added to the Indore pilot waitlist!", "success");
+      notify(
+        data.emailSent
+          ? "Request sent! Our pilot operations desk has been emailed to confirm your location."
+          : "Added to the Indore pilot waitlist!",
+        "success"
+      );
     } finally {
       setBusy(false);
     }

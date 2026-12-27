@@ -1,13 +1,16 @@
+import crypto from "node:crypto";
 import dns from "node:dns";
 import net from "node:net";
 import express, { type NextFunction, type Request, type Response } from "express";
 import cookieParser from "cookie-parser";
+import { Resend } from "resend";
 
 dns.setDefaultResultOrder("ipv4first");
 if (typeof net.setDefaultAutoSelectFamily === "function") {
   net.setDefaultAutoSelectFamily(false);
 }
 import { z, ZodError } from "zod";
+import { BRAND_CONFIG } from "../shared/brand";
 import { InvalidStateTransitionError } from "../shared/state-machine";
 import { authRouter } from "./routes/auth";
 import { paymentsRouter, stripeWebhookHandler, walletRouter } from "./routes/payments";
@@ -613,14 +616,27 @@ const WaitlistSchema = z.object({
   notes: z.string().max(400).optional(),
 });
 
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
 app.post(
   "/api/waitlist",
   asyncRoute(async (req, res) => {
     const db = await getSeededDb();
     const body = WaitlistSchema.parse(req.body);
-    const id = `wl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const id = `wl_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const confirmToken = crypto.randomBytes(24).toString("hex");
+    const createdAt = new Date().toISOString();
+
     await db.execute(
-      "INSERT INTO waitlist_leads (id, name, contact, locality, role_type, notes, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+      `INSERT INTO waitlist_leads (id, name, contact, locality, role_type, notes, status, confirm_token, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8)`,
       [
         id,
         body.name.trim(),
@@ -628,10 +644,148 @@ app.post(
         body.locality.trim(),
         body.roleType,
         body.notes?.trim() ?? null,
-        new Date().toISOString(),
+        confirmToken,
+        createdAt,
       ]
     );
-    res.status(201).json({ id, ok: true });
+
+    const host = req.get("x-forwarded-host") || req.get("host") || "localhost:3001";
+    const proto = req.get("x-forwarded-proto") || req.protocol || "https";
+    const confirmUrl = `${proto}://${host}/api/waitlist/confirm?token=${encodeURIComponent(confirmToken)}`;
+
+    let emailSent = false;
+    let emailError: string | null = null;
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || "onboarding@resend.dev";
+    const opsEmail = BRAND_CONFIG.supportEmail;
+
+    if (!apiKey) {
+      emailError = "RESEND_API_KEY is not configured on the server.";
+    } else {
+      try {
+        const resend = new Resend(apiKey);
+        const notesLine = body.notes?.trim() ? `<p style="margin: 0 0 8px;"><strong>Notes:</strong> ${escapeHtml(body.notes.trim())}</p>` : "";
+        const sendRes = await resend.emails.send({
+          from: fromEmail,
+          to: opsEmail,
+          subject: `New pilot waitlist request: ${body.locality.trim()}`,
+          text: [
+            `New CartCircle pilot waitlist request`,
+            ``,
+            `Name: ${body.name.trim()}`,
+            `Contact: ${body.contact.trim()}`,
+            `Location: ${body.locality.trim()}`,
+            `Role: ${body.roleType}`,
+            body.notes?.trim() ? `Notes: ${body.notes.trim()}` : "",
+            ``,
+            `Confirm this location: ${confirmUrl}`,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          html: `
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a2420; max-width: 520px;">
+              <h2 style="color: #0B3D2E; margin-bottom: 10px;">New pilot waitlist request</h2>
+              <p style="margin: 0 0 6px;"><strong>Name:</strong> ${escapeHtml(body.name.trim())}</p>
+              <p style="margin: 0 0 6px;"><strong>Contact:</strong> ${escapeHtml(body.contact.trim())}</p>
+              <p style="margin: 0 0 6px;"><strong>Location:</strong> ${escapeHtml(body.locality.trim())}</p>
+              <p style="margin: 0 0 6px;"><strong>Role:</strong> ${escapeHtml(body.roleType)}</p>
+              ${notesLine}
+              <div style="margin-top: 20px;">
+                <a href="${confirmUrl}" style="display: inline-block; background: #0B3D2E; color: #FAF8F3; text-decoration: none; font-weight: 600; padding: 12px 20px; border-radius: 8px;">
+                  Confirm this location
+                </a>
+              </div>
+              <p style="margin-top: 14px; font-size: 12px; color: #52615b;">
+                Or open: <a href="${confirmUrl}" style="color: #0B3D2E;">${confirmUrl}</a>
+              </p>
+            </div>
+          `,
+        });
+        if (sendRes.error) {
+          emailError = sendRes.error.message;
+        } else {
+          emailSent = true;
+        }
+      } catch (err) {
+        emailError = err instanceof Error ? err.message : "Failed to send email.";
+      }
+    }
+
+    res.status(201).json({ id, ok: true, emailSent, emailError });
+  })
+);
+
+app.get(
+  "/api/waitlist/confirm",
+  asyncRoute(async (req, res) => {
+    const token = typeof req.query.token === "string" ? req.query.token.trim() : "";
+    if (!token) {
+      res
+        .status(400)
+        .type("html")
+        .send("<h1>Missing confirmation token</h1><p>Please use the link from your email.</p>");
+      return;
+    }
+
+    const db = await getSeededDb();
+    const lead = await db.queryOne<{
+      id: string;
+      name: string;
+      contact: string;
+      locality: string;
+      status: string;
+      confirmed_at: string | null;
+    }>(
+      "SELECT id, name, contact, locality, status, confirmed_at FROM waitlist_leads WHERE confirm_token = $1",
+      [token]
+    );
+
+    if (!lead) {
+      res
+        .status(404)
+        .type("html")
+        .send("<h1>Invalid or expired confirmation link</h1><p>No matching waitlist request was found.</p>");
+      return;
+    }
+
+    const alreadyConfirmed = lead.status === "confirmed";
+    const confirmedAt = lead.confirmed_at || new Date().toISOString();
+
+    if (!alreadyConfirmed) {
+      await db.execute(
+        "UPDATE waitlist_leads SET status = 'confirmed', confirmed_at = $1 WHERE id = $2",
+        [confirmedAt, lead.id]
+      );
+    }
+
+    res
+      .status(200)
+      .type("html")
+      .send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Location Confirmed · CartCircle</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #FAF8F3; color: #12211B; margin: 0; padding: 48px 16px; }
+    .card { max-width: 480px; margin: 0 auto; background: #FFFFFF; border: 1px solid #d5e2d9; border-radius: 16px; padding: 28px; }
+    h1 { color: #0B3D2E; font-size: 24px; margin: 0 0 12px; }
+    p { line-height: 1.5; margin: 0 0 10px; font-size: 14px; }
+    .badge { display: inline-block; background: #EAF5EE; color: #0B3D2E; font-weight: 600; font-size: 12px; padding: 4px 10px; border-radius: 999px; margin-bottom: 14px; }
+    a.btn { display: inline-block; margin-top: 16px; background: #0B3D2E; color: #FAF8F3; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">${alreadyConfirmed ? "Already confirmed" : "Location confirmed"}</div>
+    <h1>${escapeHtml(lead.locality)}</h1>
+    <p>Requested by <strong>${escapeHtml(lead.name)}</strong> (${escapeHtml(lead.contact)}).</p>
+    <p>Confirmed at: ${escapeHtml(confirmedAt)}</p>
+    <a class="btn" href="/about">Back to CartCircle</a>
+  </div>
+</body>
+</html>`);
   })
 );
 
