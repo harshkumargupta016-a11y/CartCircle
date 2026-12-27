@@ -1,10 +1,8 @@
-"use client";
-
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { io } from "socket.io-client";
+import { Link, useLocation } from "react-router-dom";
 import { AlertOctagon, ArrowLeft, ShieldAlert } from "lucide-react";
+import { BRAND_CONFIG } from "@shared/brand";
+import type { CircleDetailData } from "@shared/types";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CountdownTimer } from "@/components/ui/CountdownTimer";
@@ -12,118 +10,8 @@ import { Icon } from "@/components/ui/Icon";
 import { Modal } from "@/components/ui/Modal";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useToast } from "@/components/ui/ToastRegion";
-import type { BillCheckResult } from "@/providers/ocr";
-import type { FairPickupResult } from "@/domain/pickup-point";
-import type { GapFillerSuggestion } from "@/domain/knapsack";
 
-export interface CircleDetailData {
-  id: string;
-  hostId: string;
-  title: string;
-  locality: string;
-  platform: "zepto" | "blinkit" | "instamart";
-  platformLabel: string;
-  status: string;
-  thresholdPaise: number;
-  totalPaise: number;
-  shortfallPaise: number;
-  deliveryFeePaise: number;
-  smallCartFeePaise: number;
-  radiusMeters: number;
-  womenSafetyOnly: boolean;
-  closesAt: string;
-  orderedAt: string | null;
-  deliveredAt: string | null;
-  autoConfirmAt: string | null;
-  billImageUrl: string | null;
-  billCheck: BillCheckResult | null;
-  pickupLandmark: string;
-  pickupLocation: { lat: number; lng: number };
-  pickupAnalysis: FairPickupResult | null;
-  viewerIsMember: boolean;
-  readyCheck: {
-    checkedInCount: number;
-    totalMembers: number;
-    satisfied: boolean;
-    ratio: number;
-  };
-  handoverCheck: {
-    confirmedCount: number;
-    totalMembers: number;
-    openDisputesCount: number;
-    satisfied: boolean;
-  };
-  gapFiller: GapFillerSuggestion | null;
-  members: Array<{
-    userId: string;
-    firstName: string;
-    role: "host" | "member";
-    trustScore: number;
-    reliablePayerBadge: boolean;
-    onTimePickupBadge: boolean;
-    checkedInAt: string | null;
-    checkInMethod: string | null;
-    confirmedHandoverAt: string | null;
-    subtotalPaise: number;
-    feeSharePaise: number;
-    savedPaise: number;
-    lockedPaise: number;
-  }>;
-  items: Array<{
-    id: string;
-    memberId: string;
-    memberFirstName: string;
-    catalogItemId: string;
-    name: string;
-    packSize: string;
-    qty: number;
-    unitPricePaise: number;
-    totalPaise: number;
-    status: string;
-  }>;
-  consolidatedChecklist: Array<{
-    catalogItemId: string;
-    name: string;
-    packSize: string;
-    totalQty: number;
-    totalPaise: number;
-    forMembers: Array<{ firstName: string; qty: number }>;
-  }>;
-  takeovers: Array<{
-    id: string;
-    basketItemId: string;
-    itemName: string;
-    packSize: string;
-    qty: number;
-    originalMemberId: string;
-    originalFirstName: string;
-    claimedByMemberId: string | null;
-    realCostPaise: number;
-    expiresAt: string;
-    status: "open" | "claimed" | "expired";
-  }>;
-  disputes: Array<{
-    id: string;
-    basketItemId: string | null;
-    raisedByUserId: string;
-    raisedByName: string;
-    reason: string;
-    status: string;
-    resolutionNote: string | null;
-    createdAt: string;
-  }>;
-  messages: Array<{
-    id: string;
-    userId: string;
-    firstName: string;
-    body: string;
-    createdAt: string;
-  }>;
-  hostRewardFeature: {
-    enabled: boolean;
-    rewardPaise: number;
-  };
-}
+export type { CircleDetailData };
 
 export function useCircleRoom(circleId: string) {
   const [circle, setCircle] = useState<CircleDetailData | null>(null);
@@ -157,11 +45,12 @@ export function useCircleRoom(circleId: string) {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      fetch(`/api/circles/${circleId}`, { cache: "no-store" }),
-      fetch("/api/auth", { cache: "no-store" }),
-    ])
-      .then(async ([cRes, aRes]) => {
+    const run = async () => {
+      try {
+        const [cRes, aRes] = await Promise.all([
+          fetch(`/api/circles/${circleId}`, { cache: "no-store" }),
+          fetch("/api/auth", { cache: "no-store" }),
+        ]);
         if (cancelled) return;
         const cData = await cRes.json();
         if (!cRes.ok) {
@@ -174,37 +63,33 @@ export function useCircleRoom(circleId: string) {
           setActiveUserId(aData.user?.id ?? null);
         }
         setError(null);
-      })
-      .catch(() => {
+      } catch {
         if (!cancelled) setError("Network error while refreshing circle.");
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoading(false);
-      });
+      }
+    };
+
+    void run();
+
+    // Lightweight 2.5s short-interval polling for Vercel serverless compatibility
+    const intervalId = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void run();
+      }
+    }, BRAND_CONFIG.pollIntervalMs);
+
     return () => {
       cancelled = true;
+      clearInterval(intervalId);
     };
   }, [circleId]);
-
-  useEffect(() => {
-    const socket = io({ path: "/api/socket" });
-    socket.emit("circle:join", circleId);
-    socket.on("circle:update", (msg: { circleId: string }) => {
-      if (msg.circleId === circleId) {
-        refresh();
-      }
-    });
-    return () => {
-      socket.emit("circle:leave", circleId);
-      socket.disconnect();
-    };
-  }, [circleId, refresh]);
 
   return { circle, activeUserId, loading, error, refresh };
 }
 
 export function CircleWorkspaceHeader({ circle }: { circle: CircleDetailData }) {
-  const pathname = usePathname();
+  const { pathname } = useLocation();
   const { notify } = useToast();
   const [sosOpen, setSosOpen] = useState(false);
   const [reportReason, setReportReason] = useState("");
@@ -242,7 +127,7 @@ export function CircleWorkspaceHeader({ circle }: { circle: CircleDetailData }) 
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
-          href="/app"
+          to="/app"
           className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-[var(--cc-ink-muted)] hover:text-[var(--cc-green)]"
         >
           <Icon icon={ArrowLeft} size={16} />
@@ -314,14 +199,13 @@ export function CircleWorkspaceHeader({ circle }: { circle: CircleDetailData }) 
 
         <ProgressBar currentPaise={circle.totalPaise} thresholdPaise={circle.thresholdPaise} />
 
-        {/* Role Sub-nav */}
         <nav aria-label="Circle views" className="flex flex-wrap gap-2 pt-2 border-t border-[var(--cc-border)]">
           {tabs.map((t) => {
             const active = pathname === t.href;
             return (
               <Link
                 key={t.href}
-                href={t.href}
+                to={t.href}
                 className={[
                   "inline-flex min-h-11 items-center rounded-[var(--cc-radius-md)] px-3.5 text-sm font-medium",
                   active
@@ -373,4 +257,3 @@ export function CircleWorkspaceHeader({ circle }: { circle: CircleDetailData }) 
     </div>
   );
 }
-

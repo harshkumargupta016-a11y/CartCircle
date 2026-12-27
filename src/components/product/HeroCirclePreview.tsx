@@ -1,12 +1,10 @@
-"use client";
-
 import { useState } from "react";
-import Link from "next/link";
+import { Link } from "react-router-dom";
 import { CheckCircle2, Lock, MapPin, Plus, ShieldCheck, Users } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Icon } from "@/components/ui/Icon";
-import { formatRupees } from "@/config/brand";
+import { formatRupees } from "@shared/brand";
 
 interface PreviewItem {
   id: string;
@@ -130,7 +128,7 @@ export function HeroCirclePreview() {
           80% check-in unlocks order
         </span>
         <Link
-          href="/app/circles/cir_vijay_zepto"
+          to="/app/circles/cir_vijay_zepto"
           className="text-xs font-semibold text-[var(--cc-green)] underline hover:text-[var(--cc-green-hover)] py-1"
         >
           Open live room

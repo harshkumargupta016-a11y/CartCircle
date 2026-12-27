@@ -1,4 +1,4 @@
-import { formatRupees } from "@/config/brand";
+import { formatRupees } from "@shared/brand";
 
 interface ProgressBarProps {
   currentPaise: number;

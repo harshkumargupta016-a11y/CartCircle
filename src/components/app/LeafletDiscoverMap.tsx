@@ -1,8 +1,6 @@
-"use client";
-
 import { useEffect, useRef } from "react";
-import { mapProvider } from "@/providers/maps";
-import { formatRupees } from "@/config/brand";
+import { mapProvider } from "@/lib/maps";
+import { formatRupees } from "@shared/brand";
 
 export interface MapCirclePin {
   id: string;

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { initSchema, resetTestDb } from "@/db/local-db";
+import { initSchema, resetTestDb } from "@api/db/local-db";
 import {
   addItemToCircle,
   cancelBasketItem,
@@ -13,8 +13,8 @@ import {
   raiseDispute,
   runSweep,
   uploadBillAndMarkReceived,
-} from "@/server/services/circle-service";
-import { getUserWalletSummary, topupWalletSandbox } from "@/server/services/wallet-service";
+} from "@api/services/circle-service";
+import { getUserWalletSummary, topupWalletSandbox } from "@api/services/wallet-service";
 
 function setupUsers(db: DatabaseSync) {
   const now = new Date().toISOString();
@@ -69,20 +69,16 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
       windowMinutes: 15,
     });
 
-    // u1 adds Rs 60 butter + Rs 55 bread = Rs 115
     addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "amul-butter-100g", qty: 1, idempotencyKey: "a1" });
     addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "a2" });
-    // u2 adds Rs 54 eggs -> total Rs 169 (>= 149) -> READY_CHECK
     addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "eggoz-6pcs", qty: 1, idempotencyKey: "a3" });
 
-    // Both check in (100% >= 80%)
     checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
     checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
 
     const ordered = placeOrderHost(db, { circleId: circle.id, hostUserId: "u1" });
     expect(ordered.status).toBe("ORDERED");
 
-    // u2 cancels eggs AFTER order placed -> only Rs 54 real cost deducted from locked (available stays Rs 246!)
     const u2Eggs = ordered.items.find((i) => i.memberId === "u2")!;
     const afterCancel = cancelBasketItem(db, {
       circleId: circle.id,
@@ -92,14 +88,13 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
     });
 
     const u2WalletAfterCancel = getUserWalletSummary(db, "u2");
-    expect(u2WalletAfterCancel.availablePaise).toBe(24600); // Rs 300 - Rs 54 = Rs 246 (full wallet NOT taken)
+    expect(u2WalletAfterCancel.availablePaise).toBe(24600);
     expect(u2WalletAfterCancel.lockedPaise).toBe(0);
     expect(afterCancel.takeovers).toHaveLength(1);
     expect(afterCancel.takeovers[0].status).toBe("open");
 
     const offerId = afterCancel.takeovers[0].id;
 
-    // Two members (u3 and u1) race to claim the same offer
     const attempt1 = () => claimTakeoverOffer(db, { offerId, claimerUserId: "u3", idempotencyKey: "claim-u3" });
     const attempt2 = () => claimTakeoverOffer(db, { offerId, claimerUserId: "u1", idempotencyKey: "claim-u1" });
 
@@ -124,7 +119,6 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
     addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "maggi-70g", qty: 1, idempotencyKey: "ea1" });
     expect(getUserWalletSummary(db, "u1").lockedPaise).toBe(1500);
 
-    // Advance past closes_at
     runSweep(db, Date.now() + 20 * 60_000);
 
     const finalCircle = getCircleDetail(db, circle.id, "u1");
@@ -147,8 +141,8 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
       windowMinutes: 10,
     });
 
-    addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "amul-butter-100g", qty: 2, idempotencyKey: "ha1" }); // Rs 120
-    addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "ha2" }); // Rs 55
+    addItemToCircle(db, { circleId: circle.id, userId: "u1", catalogItemId: "amul-butter-100g", qty: 2, idempotencyKey: "ha1" });
+    addItemToCircle(db, { circleId: circle.id, userId: "u2", catalogItemId: "britannia-brown-bread", qty: 1, idempotencyKey: "ha2" });
 
     checkInReady(db, { circleId: circle.id, userId: "u1", method: "manual" });
     checkInReady(db, { circleId: circle.id, userId: "u2", method: "manual" });
@@ -160,13 +154,11 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
       billImageDataUrl: "data:image/png;base64,MOCKBILL",
     });
 
-    // Confirm both -> >=80% -> CLOSED
     confirmHandoverMember(db, { circleId: circle.id, userId: "u1" });
     const closed = confirmHandoverMember(db, { circleId: circle.id, userId: "u2" });
     expect(closed.status).toBe("CLOSED");
 
     const hostWallet = getUserWalletSummary(db, "u1");
-    // Host started Rs 200, spent Rs 120, received Rs 120+55=175 from escrow + Rs 10 host reward = Rs 265
     expect(hostWallet.lockedPaise).toBe(0);
     expect(hostWallet.availablePaise).toBe(26500);
   });
@@ -202,10 +194,8 @@ describe("Transactional Ledger, Take-over Race & Circle State Machine", () => {
       reason: "Bread packet arrived torn",
     });
 
-    // Advance past 2h auto-confirm timer
     runSweep(db, Date.now() + 3 * 3_600_000);
     const stillConfirming = getCircleDetail(db, circle.id, "u2");
     expect(stillConfirming.status).toBe("CONFIRMING");
   });
 });
-

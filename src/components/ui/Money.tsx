@@ -1,4 +1,4 @@
-import { formatRupees } from "@/config/brand";
+import { formatRupees } from "@shared/brand";
 
 export function Money({
   paise,

@@ -1,7 +1,8 @@
 # Dependencies
 node_modules/
 
-# Next.js build output
+# Build output
+dist/
 .next/
 out/
 build/
@@ -15,7 +16,6 @@ build/
 
 # TypeScript generated files
 *.tsbuildinfo
-next-env.d.ts
 
 # Logs & OS files
 npm-debug.log*

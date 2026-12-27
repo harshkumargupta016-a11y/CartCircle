@@ -1,8 +1,5 @@
-"use client";
-
 import { useEffect, useState, type ReactNode } from "react";
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { Link, useLocation } from "react-router-dom";
 import {
   AlertTriangle,
   Compass,
@@ -13,19 +10,9 @@ import {
 } from "lucide-react";
 import { BrandMark } from "@/components/marketing/SiteHeader";
 import { Icon } from "@/components/ui/Icon";
-import { formatRupees } from "@/config/brand";
+import { formatRupees } from "@shared/brand";
+import type { AppUserSummary } from "@shared/types";
 import { useToast } from "@/components/ui/ToastRegion";
-
-export interface AppUserSummary {
-  id: string;
-  firstName: string;
-  locality: string;
-  lat: number;
-  lng: number;
-  trustScore: number;
-  strikes: number;
-  womenSafetyOnly: boolean;
-}
 
 const APP_TABS = [
   { href: "/app", label: "Discover", icon: Compass },
@@ -43,8 +30,7 @@ export function AppShell({
   children: ReactNode;
   onUserChanged?: () => void;
 }) {
-  const pathname = usePathname();
-  const router = useRouter();
+  const { pathname } = useLocation();
   const { notify } = useToast();
 
   const [user, setUser] = useState<AppUserSummary | null>(null);
@@ -68,7 +54,7 @@ export function AppShell({
         setWalletAvailable(wData.wallet?.availablePaise ?? 0);
       }
     } catch {
-      // Ignore offline errors in header
+      // Ignore transient network errors
     }
   };
 
@@ -108,7 +94,6 @@ export function AppShell({
         const data = await res.json();
         notify(`Switched active neighbour to ${data.firstName}`, "success");
         await loadHeaderState();
-        router.refresh();
         onUserChanged?.();
       }
     } finally {
@@ -121,7 +106,7 @@ export function AppShell({
       <header className="sticky top-0 z-30 border-b border-[var(--cc-border)] bg-[var(--cc-surface)]">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
           <div className="flex items-center gap-4">
-            <Link href="/" className="min-h-11 inline-flex items-center" aria-label="CartCircle Home">
+            <Link to="/" className="min-h-11 inline-flex items-center" aria-label="CartCircle Home">
               <BrandMark />
             </Link>
             <nav aria-label="App primary" className="hidden md:flex items-center gap-1">
@@ -133,7 +118,7 @@ export function AppShell({
                 return (
                   <Link
                     key={tab.href}
-                    href={tab.href}
+                    to={tab.href}
                     className={[
                       "inline-flex min-h-11 items-center gap-1.5 rounded-[var(--cc-radius-md)] px-3 text-sm font-medium transition-colors",
                       active
@@ -152,7 +137,7 @@ export function AppShell({
           <div className="flex items-center gap-2.5">
             {walletAvailable !== null ? (
               <Link
-                href="/app/wallet"
+                to="/app/wallet"
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--cc-radius-pill)] border border-[#c3decb] bg-[var(--cc-surface-mint)] px-3 text-xs font-semibold text-[var(--cc-green)] tabular-nums"
                 title="Available wallet balance"
               >
@@ -179,7 +164,7 @@ export function AppShell({
                 ))}
               </select>
               <Link
-                href="/app/onboarding"
+                to="/app/onboarding"
                 className="hidden sm:inline-flex min-h-11 items-center rounded-[var(--cc-radius-md)] border border-[var(--cc-border)] px-2.5 text-xs font-medium text-[var(--cc-ink-muted)] hover:bg-[var(--cc-surface-warm)]"
               >
                 OTP Login
@@ -193,7 +178,6 @@ export function AppShell({
         {children}
       </main>
 
-      {/* Mobile bottom tab bar */}
       <nav
         aria-label="Mobile app navigation"
         className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-6 border-t border-[var(--cc-border)] bg-[var(--cc-surface)] md:hidden"
@@ -206,7 +190,7 @@ export function AppShell({
           return (
             <Link
               key={tab.href}
-              href={tab.href}
+              to={tab.href}
               className={[
                 "flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium",
                 active ? "text-[var(--cc-green)] font-semibold" : "text-[var(--cc-ink-muted)]",
@@ -221,4 +205,3 @@ export function AppShell({
     </div>
   );
 }
-

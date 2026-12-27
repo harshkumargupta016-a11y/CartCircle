@@ -1,5 +1,5 @@
-import Link from "next/link";
-import { BRAND_CONFIG } from "@/config/brand";
+import { Link } from "react-router-dom";
+import { BRAND_CONFIG } from "@shared/brand";
 import { BrandMark } from "./SiteHeader";
 
 export function SiteFooter() {
@@ -22,10 +22,10 @@ export function SiteFooter() {
               Product
             </h2>
             <ul className="space-y-1.5">
-              <li><Link href="/app" className="hover:text-[var(--cc-green)]">Discover Circles</Link></li>
-              <li><Link href="/app/start" className="hover:text-[var(--cc-green)]">Start a Circle</Link></li>
-              <li><Link href="/how-it-works" className="hover:text-[var(--cc-green)]">How It Works</Link></li>
-              <li><Link href="/societies" className="hover:text-[var(--cc-green)]">For Societies &amp; Hostels</Link></li>
+              <li><Link to="/app" className="hover:text-[var(--cc-green)]">Discover Circles</Link></li>
+              <li><Link to="/app/start" className="hover:text-[var(--cc-green)]">Start a Circle</Link></li>
+              <li><Link to="/how-it-works" className="hover:text-[var(--cc-green)]">How It Works</Link></li>
+              <li><Link to="/societies" className="hover:text-[var(--cc-green)]">For Societies &amp; Hostels</Link></li>
             </ul>
           </div>
 
@@ -34,10 +34,10 @@ export function SiteFooter() {
               Trust &amp; Legal
             </h2>
             <ul className="space-y-1.5">
-              <li><Link href="/safety" className="hover:text-[var(--cc-green)]">Safety &amp; Privacy</Link></li>
-              <li><Link href="/privacy" className="hover:text-[var(--cc-green)]">Privacy Policy (DPDP)</Link></li>
-              <li><Link href="/terms" className="hover:text-[var(--cc-green)]">Terms of Service</Link></li>
-              <li><Link href="/admin" className="hover:text-[var(--cc-green)]">Ops Console</Link></li>
+              <li><Link to="/safety" className="hover:text-[var(--cc-green)]">Safety &amp; Privacy</Link></li>
+              <li><Link to="/privacy" className="hover:text-[var(--cc-green)]">Privacy Policy (DPDP)</Link></li>
+              <li><Link to="/terms" className="hover:text-[var(--cc-green)]">Terms of Service</Link></li>
+              <li><Link to="/admin" className="hover:text-[var(--cc-green)]">Ops Console</Link></li>
             </ul>
           </div>
 
@@ -48,7 +48,7 @@ export function SiteFooter() {
             <p>{BRAND_CONFIG.supportEmail}</p>
             <p className="tabular-nums">{BRAND_CONFIG.supportPhone}</p>
             <Link
-              href="/about#waitlist"
+              to="/about#waitlist"
               className="inline-block mt-1 font-medium text-[var(--cc-green)] underline"
             >
               Request campus or society pilot

@@ -1,7 +1,5 @@
-"use client";
-
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { Link } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 import { Icon } from "./Icon";
 
@@ -49,7 +47,7 @@ export function ConsentBanner() {
           </p>
           <p>
             We use essential cookies only for your circle session and wallet safety. Approximate radius location is shared only while discovering circles.{" "}
-            <Link href="/privacy" className="underline font-medium text-[var(--cc-green)]">
+            <Link to="/privacy" className="underline font-medium text-[var(--cc-green)]">
               Read DPDP policy
             </Link>
             .
