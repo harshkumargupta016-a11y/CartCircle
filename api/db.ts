@@ -768,9 +768,11 @@ export async function getDbAdapter(): Promise<DbAdapter> {
       });
       adapter = createPgAdapter(pool);
     } else {
-      const defaultLocal = process.env.VERCEL
-        ? "/tmp/.cartcircle-local.db"
-        : path.join(process.cwd(), ".cartcircle-local.db");
+      const defaultLocal = process.env.DATA_DIR
+        ? path.join(process.env.DATA_DIR, "cartcircle.db")
+        : process.env.VERCEL
+          ? "/tmp/.cartcircle-local.db"
+          : path.join(process.cwd(), ".cartcircle-local.db");
       const targetPath = process.env.LOCAL_DB_PATH ?? defaultLocal;
       const sqliteDb = new DatabaseSync(targetPath);
       sqliteDb.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");

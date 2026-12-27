@@ -1185,31 +1185,7 @@ export async function cancelCircleHost(
     });
 
     const nowIso = new Date().toISOString();
-    const items = await tx.query<{
-      id: string;
-      member_id: string;
-      qty: number;
-      unit_price_paise: number;
-      name: string;
-    }>(
-      "SELECT id, member_id, qty, unit_price_paise, name FROM basket_items WHERE circle_id = $1 AND status = 'active'",
-      [circle.id]
-    );
-
-    for (const it of items) {
-      const amt = Number(it.qty) * Number(it.unit_price_paise);
-      await tx.execute("UPDATE basket_items SET status = 'cancelled_pre', updated_at = $1 WHERE id = $2", [
-        nowIso,
-        it.id,
-      ]);
-      await postLedgerEntriesTx(tx, {
-        idempotencyKey: `host_cancel_refund:${circle.id}:${it.id}`,
-        circleId: circle.id,
-        txType: "refund",
-        note: `Host cancelled circle before ordering: ${it.name}`,
-        postings: buildUnlockPostings(it.member_id, amt),
-      });
-    }
+    await refundAllActiveItemsTx(tx, circle.id, nowIso, "host_cancel_refund", "Host cancelled circle before ordering");
 
     assertCircleTransition("CANCELLED", "REFUNDED", {
       totalMembers: 1,
@@ -1226,6 +1202,79 @@ export async function cancelCircleHost(
   });
 
   return getCircleDetail(db, input.circleId, input.hostUserId);
+}
+
+/** Unlocks and refunds every active basket item in a circle (idempotent per item). */
+async function refundAllActiveItemsTx(
+  tx: DbTx,
+  circleId: string,
+  nowIso: string,
+  idempotencyPrefix: string,
+  notePrefix: string
+): Promise<void> {
+  const items = await tx.query<{
+    id: string;
+    member_id: string;
+    qty: number;
+    unit_price_paise: number;
+    name: string;
+  }>(
+    "SELECT id, member_id, qty, unit_price_paise, name FROM basket_items WHERE circle_id = $1 AND status = 'active'",
+    [circleId]
+  );
+
+  for (const item of items) {
+    const amountPaise = Number(item.qty) * Number(item.unit_price_paise);
+    await tx.execute(
+      "UPDATE basket_items SET status = 'cancelled_pre', updated_at = $1 WHERE id = $2",
+      [nowIso, item.id]
+    );
+    await postLedgerEntriesTx(tx, {
+      idempotencyKey: `${idempotencyPrefix}:${circleId}:${item.id}`,
+      circleId,
+      txType: "refund",
+      note: `${notePrefix}: ${item.name}`,
+      postings: buildUnlockPostings(item.member_id, amountPaise),
+    });
+  }
+}
+
+async function expireAndRefundCircleTx(
+  tx: DbTx,
+  circle: CircleRow,
+  nowMs: number,
+  idempotencyPrefix: string,
+  reasonLabel: string
+): Promise<void> {
+  const nowIso = new Date(nowMs).toISOString();
+  const closesAtMs = new Date(circle.closes_at).getTime();
+  const total = await getCircleTotalPaise(tx, circle.id);
+
+  assertCircleTransition(circle.status, "EXPIRED", {
+    totalMembers: 1,
+    checkedInMembers: 0,
+    confirmedMembers: 0,
+    openDisputesCount: 0,
+    totalBasketPaise: total,
+    thresholdPaise: Number(circle.threshold_paise),
+    nowMs,
+    closesAtMs,
+  });
+
+  await refundAllActiveItemsTx(tx, circle.id, nowIso, idempotencyPrefix, reasonLabel);
+
+  assertCircleTransition("EXPIRED", "REFUNDED", {
+    totalMembers: 1,
+    checkedInMembers: 0,
+    confirmedMembers: 0,
+    openDisputesCount: 0,
+    totalBasketPaise: 0,
+    thresholdPaise: Number(circle.threshold_paise),
+    nowMs,
+    closesAtMs,
+  });
+
+  await tx.execute("UPDATE circles SET status = 'REFUNDED' WHERE id = $1", [circle.id]);
 }
 
 async function sendSingleMemberOrderEmail(
@@ -1817,56 +1866,13 @@ export async function runSweep(db: DbAdapter, nowMs: number = Date.now()): Promi
     for (const c of expiredCircles) {
       const total = await getCircleTotalPaise(tx, c.id);
       if (total >= Number(c.threshold_paise)) continue;
-
-      assertCircleTransition("OPEN", "EXPIRED", {
-        totalMembers: 1,
-        checkedInMembers: 0,
-        confirmedMembers: 0,
-        openDisputesCount: 0,
-        totalBasketPaise: total,
-        thresholdPaise: Number(c.threshold_paise),
+      await expireAndRefundCircleTx(
+        tx,
+        c,
         nowMs,
-        closesAtMs: new Date(c.closes_at).getTime(),
-      });
-
-      const items = await tx.query<{
-        id: string;
-        member_id: string;
-        qty: number;
-        unit_price_paise: number;
-        name: string;
-      }>(
-        "SELECT id, member_id, qty, unit_price_paise, name FROM basket_items WHERE circle_id = $1 AND status = 'active'",
-        [c.id]
+        "expire_refund",
+        "Auto-refund (threshold missed)"
       );
-
-      for (const it of items) {
-        const amt = Number(it.qty) * Number(it.unit_price_paise);
-        await tx.execute("UPDATE basket_items SET status = 'cancelled_pre', updated_at = $1 WHERE id = $2", [
-          nowIso,
-          it.id,
-        ]);
-        await postLedgerEntriesTx(tx, {
-          idempotencyKey: `expire_refund:${c.id}:${it.id}`,
-          circleId: c.id,
-          txType: "refund",
-          note: `Auto-refund (threshold missed): ${it.name}`,
-          postings: buildUnlockPostings(it.member_id, amt),
-        });
-      }
-
-      assertCircleTransition("EXPIRED", "REFUNDED", {
-        totalMembers: 1,
-        checkedInMembers: 0,
-        confirmedMembers: 0,
-        openDisputesCount: 0,
-        totalBasketPaise: 0,
-        thresholdPaise: Number(c.threshold_paise),
-        nowMs,
-        closesAtMs: new Date(c.closes_at).getTime(),
-      });
-
-      await tx.execute("UPDATE circles SET status = 'REFUNDED' WHERE id = $1", [c.id]);
     }
 
     // READY circles not locked/ordered within 30 minutes after closing time also expire and auto-refund
@@ -1877,56 +1883,13 @@ export async function runSweep(db: DbAdapter, nowMs: number = Date.now()): Promi
     );
 
     for (const c of expiredReadyCircles) {
-      const total = await getCircleTotalPaise(tx, c.id);
-      assertCircleTransition("READY_CHECK", "EXPIRED", {
-        totalMembers: 1,
-        checkedInMembers: 0,
-        confirmedMembers: 0,
-        openDisputesCount: 0,
-        totalBasketPaise: total,
-        thresholdPaise: Number(c.threshold_paise),
+      await expireAndRefundCircleTx(
+        tx,
+        c,
         nowMs,
-        closesAtMs: new Date(c.closes_at).getTime(),
-      });
-
-      const items = await tx.query<{
-        id: string;
-        member_id: string;
-        qty: number;
-        unit_price_paise: number;
-        name: string;
-      }>(
-        "SELECT id, member_id, qty, unit_price_paise, name FROM basket_items WHERE circle_id = $1 AND status = 'active'",
-        [c.id]
+        "expire_ready_refund",
+        "Auto-refund (READY circle not locked within 30m of closing)"
       );
-
-      for (const it of items) {
-        const amt = Number(it.qty) * Number(it.unit_price_paise);
-        await tx.execute("UPDATE basket_items SET status = 'cancelled_pre', updated_at = $1 WHERE id = $2", [
-          nowIso,
-          it.id,
-        ]);
-        await postLedgerEntriesTx(tx, {
-          idempotencyKey: `expire_ready_refund:${c.id}:${it.id}`,
-          circleId: c.id,
-          txType: "refund",
-          note: `Auto-refund (READY circle not locked within 30m of closing): ${it.name}`,
-          postings: buildUnlockPostings(it.member_id, amt),
-        });
-      }
-
-      assertCircleTransition("EXPIRED", "REFUNDED", {
-        totalMembers: 1,
-        checkedInMembers: 0,
-        confirmedMembers: 0,
-        openDisputesCount: 0,
-        totalBasketPaise: 0,
-        thresholdPaise: Number(c.threshold_paise),
-        nowMs,
-        closesAtMs: new Date(c.closes_at).getTime(),
-      });
-
-      await tx.execute("UPDATE circles SET status = 'REFUNDED' WHERE id = $1", [c.id]);
     }
 
     const confirmingCircles = await tx.query<CircleRow>(
