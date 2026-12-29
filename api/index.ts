@@ -3,7 +3,7 @@ import dns from "node:dns";
 import net from "node:net";
 import express, { type NextFunction, type Request, type Response } from "express";
 import cookieParser from "cookie-parser";
-import { Resend } from "resend";
+import { sendEmail } from "./providers/email";
 
 dns.setDefaultResultOrder("ipv4first");
 if (typeof net.setDefaultAutoSelectFamily === "function") {
@@ -655,34 +655,28 @@ app.post(
 
     let emailSent = false;
     let emailError: string | null = null;
-    const apiKey = process.env.RESEND_API_KEY?.trim();
-    const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || "onboarding@resend.dev";
     const opsEmail = BRAND_CONFIG.supportEmail;
+    const notesLine = body.notes?.trim()
+      ? `<p style="margin: 0 0 8px;"><strong>Notes:</strong> ${escapeHtml(body.notes.trim())}</p>`
+      : "";
 
-    if (!apiKey) {
-      emailError = "RESEND_API_KEY is not configured on the server.";
-    } else {
-      try {
-        const resend = new Resend(apiKey);
-        const notesLine = body.notes?.trim() ? `<p style="margin: 0 0 8px;"><strong>Notes:</strong> ${escapeHtml(body.notes.trim())}</p>` : "";
-        const sendRes = await resend.emails.send({
-          from: fromEmail,
-          to: opsEmail,
-          subject: `New pilot waitlist request: ${body.locality.trim()}`,
-          text: [
-            `New CartCircle pilot waitlist request`,
-            ``,
-            `Name: ${body.name.trim()}`,
-            `Contact: ${body.contact.trim()}`,
-            `Location: ${body.locality.trim()}`,
-            `Role: ${body.roleType}`,
-            body.notes?.trim() ? `Notes: ${body.notes.trim()}` : "",
-            ``,
-            `Confirm this location: ${confirmUrl}`,
-          ]
-            .filter(Boolean)
-            .join("\n"),
-          html: `
+    const sendRes = await sendEmail({
+      to: opsEmail,
+      subject: `New pilot waitlist request: ${body.locality.trim()}`,
+      text: [
+        `New CartCircle pilot waitlist request`,
+        ``,
+        `Name: ${body.name.trim()}`,
+        `Contact: ${body.contact.trim()}`,
+        `Location: ${body.locality.trim()}`,
+        `Role: ${body.roleType}`,
+        body.notes?.trim() ? `Notes: ${body.notes.trim()}` : "",
+        ``,
+        `Confirm this location: ${confirmUrl}`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      html: `
             <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a2420; max-width: 520px;">
               <h2 style="color: #0B3D2E; margin-bottom: 10px;">New pilot waitlist request</h2>
               <p style="margin: 0 0 6px;"><strong>Name:</strong> ${escapeHtml(body.name.trim())}</p>
@@ -700,15 +694,11 @@ app.post(
               </p>
             </div>
           `,
-        });
-        if (sendRes.error) {
-          emailError = sendRes.error.message;
-        } else {
-          emailSent = true;
-        }
-      } catch (err) {
-        emailError = err instanceof Error ? err.message : "Failed to send email.";
-      }
+    });
+    if (sendRes.ok) {
+      emailSent = true;
+    } else {
+      emailError = sendRes.error ?? "Failed to send email.";
     }
 
     res.status(201).json({ id, ok: true, emailSent, emailError });

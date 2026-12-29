@@ -9,13 +9,21 @@ if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
   process.loadEnvFile(envPath);
 }
 
-if (!process.env.RESEND_API_KEY?.trim()) {
+const hasGmail = Boolean(process.env.GMAIL_USER?.trim() && process.env.GMAIL_APP_PASSWORD?.trim());
+const hasResend = Boolean(process.env.RESEND_API_KEY?.trim());
+
+if (!hasGmail && !hasResend) {
   console.error(
     [
       "",
-      "Startup aborted: missing required RESEND_API_KEY environment variable.",
+      "Startup aborted: no email provider configured.",
       "",
-      "Add RESEND_API_KEY to your .env file (and optionally RESEND_FROM_EMAIL).",
+      "Recommended (sends to ALL user emails, no domain needed):",
+      "  GMAIL_USER=you@gmail.com",
+      "  GMAIL_APP_PASSWORD=16-char-google-app-password",
+      "",
+      "Or use Resend (requires a verified domain to send to other users):",
+      "  RESEND_API_KEY=re_xxxxxxxxx",
       "",
     ].join("\n")
   );

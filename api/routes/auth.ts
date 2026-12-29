@@ -1,7 +1,11 @@
 import crypto from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { Resend } from "resend";
 import { z } from "zod";
+import {
+  getActiveEmailProviderName,
+  isEmailConfigured,
+  sendEmail,
+} from "../providers/email";
 import {
   clearAuthCookies,
   DEMO_USER_COOKIE,
@@ -22,13 +26,6 @@ function sha256Buffer(value: string): Buffer {
 
 function sha256Hex(value: string): string {
   return sha256Buffer(value).toString("hex");
-}
-
-function getResendConfig(): { apiKey: string; from: string } | null {
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  if (!apiKey) return null;
-  const from = process.env.RESEND_FROM_EMAIL?.trim() || "onboarding@resend.dev";
-  return { apiKey, from };
 }
 
 function inferLocalityLabel(lat: number, lng: number): string {
@@ -89,7 +86,7 @@ authRouter.get(
     res.json({
       user,
       demoUsers,
-      authProvider: "Resend Email OTP (SHA-256 + HttpOnly JWT)",
+      authProvider: `${getActiveEmailProviderName()} (SHA-256 + HttpOnly JWT)`,
     });
   })
 );
@@ -97,10 +94,10 @@ authRouter.get(
 authRouter.post(
   "/send-otp",
   asyncRoute(async (req, res) => {
-    const resendCfg = getResendConfig();
-    if (!resendCfg) {
+    if (!isEmailConfigured()) {
       res.status(500).json({
-        error: "Email service is not configured. Set RESEND_API_KEY in .env.",
+        error:
+          "Email service is not configured. Set GMAIL_USER and GMAIL_APP_PASSWORD (or RESEND_API_KEY).",
       });
       return;
     }
@@ -142,14 +139,11 @@ authRouter.post(
       [id, normalizedEmail, otpHash, expiresAt, nowIso]
     );
 
-    try {
-      const resend = new Resend(resendCfg.apiKey);
-      const sendResult = await resend.emails.send({
-        from: resendCfg.from,
-        to: normalizedEmail,
-        subject: "Your CartCircle verification code",
-        text: `Your CartCircle verification code is ${otpCode}. It expires in 5 minutes. If you did not request this, you can safely ignore this email.`,
-        html: `
+    const sendResult = await sendEmail({
+      to: normalizedEmail,
+      subject: "Your CartCircle verification code",
+      text: `Your CartCircle verification code is ${otpCode}. It expires in 5 minutes. If you did not request this, you can safely ignore this email.`,
+      html: `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a2420; max-width: 440px;">
             <h2 style="color: #0B3D2E; margin-bottom: 8px;">Your CartCircle code</h2>
             <p style="margin: 0 0 16px;">Enter this 6-digit verification code to continue:</p>
@@ -161,21 +155,12 @@ authRouter.post(
             </p>
           </div>
         `,
-      });
-      if (sendResult.error) {
-        await db.execute("DELETE FROM email_otps WHERE id = $1", [id]);
-        console.error("Resend send error:", sendResult.error.message);
-        res.status(502).json({
-          error: `Could not send the verification email: ${sendResult.error.message}`,
-        });
-        return;
-      }
-    } catch (err) {
+    });
+    if (!sendResult.ok) {
       await db.execute("DELETE FROM email_otps WHERE id = $1", [id]);
-      const message = err instanceof Error ? err.message : "Unknown email delivery error";
-      console.error("Resend send error:", message);
+      console.error(`Email send error (${sendResult.provider}):`, sendResult.error);
       res.status(502).json({
-        error: "Could not send the verification email. Please check your Resend configuration and try again.",
+        error: `Could not send the verification email: ${sendResult.error ?? "Delivery failed."}`,
       });
       return;
     }

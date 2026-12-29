@@ -1,5 +1,5 @@
-import { Resend } from "resend";
 import { BRAND_CONFIG, formatRupees, type QuickCommercePlatform } from "../../shared/brand";
+import { sendEmail } from "../providers/email";
 import { CATALOG_ITEMS, isItemRestricted } from "../../shared/catalog";
 import {
   buildHostRewardPostings,
@@ -1306,13 +1306,8 @@ async function sendSingleMemberOrderEmail(
   let errorMessage: string | null = null;
   let sentAt: string | null = null;
 
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || "onboarding@resend.dev";
-
   if (!member.email) {
     errorMessage = "Member has no email address on file.";
-  } else if (!apiKey) {
-    errorMessage = "RESEND_API_KEY is not configured on the server.";
   } else {
     const itemsHtml =
       memberItems.length > 0
@@ -1330,14 +1325,11 @@ async function sendSingleMemberOrderEmail(
             .join("\n")
         : "- No active items under your name";
 
-    try {
-      const resend = new Resend(apiKey);
-      const res = await resend.emails.send({
-        from: fromEmail,
-        to: member.email,
-        subject: `Order placed on ${platformLabel} — ${circle.title}`,
-        text: `Hi ${member.firstName},\n\nThe host has placed your ${platformLabel} circle order.\nPlease head to the pickup point now and check in when you reach it.\n\nDelivery location: ${deliveryText}\nGoogle Maps: ${mapsUrl}\n\nYour items:\n${itemsText}\n\nNote: The host waits 10 minutes at the pickup point, then keeps unclaimed items for later collection. The member still pays.\n`,
-        html: `
+    const sendRes = await sendEmail({
+      to: member.email,
+      subject: `Order placed on ${platformLabel} — ${circle.title}`,
+      text: `Hi ${member.firstName},\n\nThe host has placed your ${platformLabel} circle order.\nPlease head to the pickup point now and check in when you reach it.\n\nDelivery location: ${deliveryText}\nGoogle Maps: ${mapsUrl}\n\nYour items:\n${itemsText}\n\nNote: The host waits 10 minutes at the pickup point, then keeps unclaimed items for later collection. The member still pays.\n`,
+      html: `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a2420; max-width: 520px;">
             <h2 style="color: #0B3D2E; margin-bottom: 6px;">Order placed on ${platformLabel}</h2>
             <p style="margin: 0 0 12px;">Hi ${member.firstName}, the host has placed the order for <strong>${circle.title}</strong>. Please head to the pickup point now and check in when you reach it.</p>
@@ -1348,15 +1340,12 @@ async function sendSingleMemberOrderEmail(
             <p style="margin: 0; font-size: 12px; color: #52615b;">The host waits 10 minutes at the pickup point, then keeps unclaimed items for later collection. The member still pays.</p>
           </div>
         `,
-      });
-      if (res.error) {
-        errorMessage = res.error.message;
-      } else {
-        status = "sent";
-        sentAt = nowIso;
-      }
-    } catch (err) {
-      errorMessage = err instanceof Error ? err.message : "Email send failed.";
+    });
+    if (!sendRes.ok) {
+      errorMessage = sendRes.error ?? "Email send failed.";
+    } else {
+      status = "sent";
+      sentAt = nowIso;
     }
   }
 
